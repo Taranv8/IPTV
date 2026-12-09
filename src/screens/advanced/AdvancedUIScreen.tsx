@@ -1,113 +1,32 @@
 // src/screens/advanced/AdvancedUIScreen.tsx
 //
-// Advanced UI — channel grid with:
-//   • Portrait  → 2-col grid; selecting a channel opens a YouTube-style
-//                 "Now Playing" sub-page (back → returns to grid)
-//   • Landscape / fullscreen → one immersive player, no channel recommendations
-//   • TV        → full-bleed player with minimal top chrome only
+// Live TV home rebuilt to the Figma design (Google TV 1920x1080 + Android
+// phone 390x844 portrait).
 //
-// ── FIX: SINGLE PERSISTENT PLAYER ───────────────────────────────────────────
-// Previously this screen had 3 separate early-return branches, each mounting
-// its own <VideoPlayer>, plus a 4th copy inside a <Modal> for the "fullscreen"
-// button. Every transition (NowPlaying → fullscreen, rotate, fullscreen →
-// back) unmounted one VideoPlayer and mounted a brand new one, which forced
-// VideoPlayer's init effect to re-run StreamResolver.resolve() and rebuild
-// the native <Video> node from scratch — throwing away all buffered content
-// and opening a fresh connection every time.
+// ── WHAT CHANGED ─────────────────────────────────────────────────────────────
+// • TV home      → new header (brand · Live TV · Sports · search · clock),
+//                  Region (country) + Genre sidebars, featured card, 4-col grid,
+//                  remote-guide footer.
+// • Phone home   → new header (title · country dropdown · search), genre chips
+//                  (All / News / Movies / More), featured card, 2-col grid,
+//                  bottom nav (Live TV / Sports).
+// • Language list is replaced with a Country list.
+// • "Choose" is removed everywhere. "Sports" → SimpleUI screen (see SPORTS_ROUTE).
 //
-// Now there is exactly ONE <VideoPlayer key={baseKey} .../> in the whole
-// component. It's rendered from a single spot in the tree; only its
-// *container's style* (and the chrome layered around it) changes between
-// "embedded in Now Playing", "landscape/fullscreen", and "TV overlay". Since
-// React reconciles by position + key, not by which conditional branch wrote
-// the JSX, the same instance survives all of those transitions.
+// ── WHAT IS UNTOUCHED ────────────────────────────────────────────────────────
+// Everything after a channel is pressed: the single persistent <VideoPlayer>,
+// fullscreen / immersive logic, center play-pause, exit button, TV overlay
+// chrome, the phone "Now Playing" page and its "Up Next" list (it keeps the
+// previous card look via <RecCard>), back handling, auto-hide timers.
 //
-// There's no more RN <Modal> for fullscreen either — Modal renders into a
-// separate native window, which would have made "don't remount" impossible
-// without much deeper native work. Fullscreen is now just an absolutely
-// positioned, full-bleed <View> in the same tree.
-//
-// ── FIX: EXIT-FULLSCREEN BUTTON ALWAYS AVAILABLE ────────────────────────────
-// The exit button previously only rendered while BOTH `chromeSettled` AND
-// `showControls` were true, so it disappeared with the rest of the
-// auto-hiding chrome and could be effectively impossible to find/tap again
-// (especially over a native Android video surface, which can paint above
-// sibling RN views regardless of JS z-index). It's now rendered unconditionally
-// any time `fullscreenActive` is true — it never auto-hides, and it isn't part
-// of the "tap to reveal controls" flow. `elevation` was added so Android keeps
-// it visually on top of the native video surface.
-//
-// ── FIX: STATUS BAR OVERLAP ──────────────────────────────────────────────────
-// The embedded "Now Playing" player (portrait, non-fullscreen) is the very
-// first thing in the tree and sat flush against y=0. With a translucent
-// StatusBar, that meant the top sliver of the video was drawn *underneath*
-// the status bar. It now gets `marginTop: STATUS_BAR_HEIGHT` so it starts
-// just below it, matching the grid header and the TV top bar (which already
-// accounted for this).
-//
-// ── FIX: NO CHANNEL RECOMMENDATIONS WHILE STREAMING FULLSCREEN ──────────────
-// Previously, phone fullscreen showed a "Switch Channel" mini-row and TV
-// always showed a full channel grid overlaid on the playing video. Both are
-// removed: once a channel is actually streaming fullscreen (phone landscape/
-// fullscreen OR TV), the player is the only thing on screen (plus a small,
-// auto-hiding name/exit chrome) — no other-channel list, no grid. Channel
-// switching still works exactly the way it did before entering that state:
-// the "Up Next" recommendations on the (non-fullscreen) Now Playing page on
-// phone, and the initial channel grid before a channel is loaded.
-//
-// ── ADDED: IMMERSIVE NAV BAR + CENTER PLAY/PAUSE + TV D-PAD FOCUS ───────────
-// • enterImmersive()/exitImmersive() hide the 3-button Android nav bar while
-//   fullscreenActive, restoring it (swipe-to-reveal) the rest of the time.
-// • A single `isPaused` boolean, lifted here and passed down as the `paused`
-//   prop to <VideoPlayer>, drives one shared center play/pause button that
-//   renders in both the embedded "Now Playing" view and fullscreen/TV.
-// • On TV, the play/pause button gets initial D-pad focus, and D-pad Up from
-//   it jumps straight to the exit-fullscreen button via `nextFocusUp`.
-//
-// ── FIX: TV D-PAD GRID / FILTER-CHIP NAVIGATION ──────────────────────────────
-// Two related TV-only problems, fixed together:
-//   1. "Down doesn't move smoothly" — the channel grid FlatList was
-//      virtualizing rows off-screen, so Android's D-pad focus engine had
-//      nothing to jump to below the currently mounted rows.
-//   2. No visible focus indicator, and filter chips (language/genre) gave no
-//      focus feedback at all.
-// Visible focus (thicker/brighter border on TV) and a dedicated `FilterChip`
-// component with its own focus ring fixed #2. #1 was originally "fixed" by
-// forcing the ENTIRE grid to mount at once — see the PERFORMANCE FIX block
-// below for why that was reverted and what replaced it.
-//
-// ── FIX: TV PERFORMANCE WITH ~500 CHANNELS ──────────────────────────────────
-// The previous D-pad fix forced the whole TV grid (all ~500 cards) to mount
-// simultaneously, gave every card `elevation`/shadow at all times, and ran a
-// `findNodeHandle` native-tag lookup PER CARD (debounced but still ~500 calls
-// + a forced full-grid re-render every time new tags arrived). That's fine
-// at a few dozen items; at 500 it's what was causing the lag. Fixed by:
-//   • Reverting the TV FlatList to sane virtualization (only a healthy
-//     buffer of rows around the viewport stays mounted — see
-//     initialNumToRender/maxToRenderPerBatch/windowSize below —
-//     removeClippedSubviews re-enabled to free native views for offscreen
-//     cells). Android auto-scrolls a ScrollView to a focused descendant
-//     natively, and its geometric D-pad focus algorithm handles a clean grid
-//     like this on its own once enough rows are mounted — so the custom
-//     nextFocusUp/Down/Left/Right computation per card is no longer needed
-//     and has been removed, along with the cardTagsRef/registerCardNode
-//     registry that computed it. A single lightweight ref is kept ONLY for
-//     the first card, so Genre filter row → grid still hands off focus
-//     predictably via nextFocusDown.
-//   • `elevation`/shadow removed from the *default* card style — it's now
-//     only applied to the 1–2 cards that are active/focused at any moment,
-//     instead of every mounted card. Elevation forces Android to composite a
-//     software shadow layer per view; paying that cost for hundreds of
-//     concurrently mounted, mostly-identical cards was the single biggest
-//     cost here.
-//   • `onPress` is now passed down as the same stable `handleChannelSelect`
-//     reference (it already accepts `channel` as an argument) instead of a
-//     new inline arrow function created per card per render. This lets
-//     ChannelCard's `React.memo` actually skip re-rendering cards whose
-//     props haven't changed, instead of quietly re-rendering everything.
-//   • The focus-triggered scale-up `Animated.spring` was removed — it was
-//     firing on every single D-pad move across up to 500 items. Focus is
-//     still clearly visible via the border/glow styling alone.
+// ── PERFORMANCE NOTES ────────────────────────────────────────────────────────
+// • No gradients / blur / big shadows / per-card Animated. Focus = a 3px ring
+//   View that is only mounted on the ONE focused card.
+// • Cards are React.memo with a stable onPress (handleChannelSelect).
+// • TV "featured" card follows focus through a tiny debounced store, so only
+//   that card re-renders while D-pad scrolling — not the screen or the grid.
+// • TV sizes come from one scale factor (width / 1920) in a memoised stylesheet.
+// • FlatLists use row-based getItemLayout, removeClippedSubviews, small windows.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import React, {
@@ -116,7 +35,6 @@ import React, {
   useCallback,
   useMemo,
   useEffect,
-  Ref,
 } from 'react';
 import {
   View,
@@ -165,64 +83,1181 @@ interface Props {
 // ─── Constants ────────────────────────────────────────────────────────────────
 const isTV = Platform.isTV;
 
-const PORTRAIT_COLS        = isTV ? 4 : 2;
-const LANDSCAPE_COLS       = isTV ? 5 : 4;
-const NOW_PLAYING_REC_COLS = isTV ? 4 : 3;
+// ⚠ Change this if your SimpleUIScreen is registered under another route name.
+const SPORTS_ROUTE = 'SimpleUI';
 
+const NOW_PLAYING_REC_COLS = isTV ? 4 : 3;
 const VIDEO_ASPECT_RATIO = 16 / 9;
 
+// Figma colour tokens
+const C = {
+  lime: '#C4F565',
+  text: '#F5F7FB',
+  muted: '#95A2B7',
+  limeBg: '#253A29',
+};
+
+// ─── Filter data ──────────────────────────────────────────────────────────────
+// Country replaces the old Language list. `short` is what the narrow TV rail
+// and the phone dropdown show.
+const COUNTRIES = [
+  { code: 'All', short: 'All', label: 'All countries' },
+  { code: 'UK',  short: 'UK',  label: 'United Kingdom' },
+  { code: 'US',  short: 'US',  label: 'United States' },
+  { code: 'IN',  short: 'IN',  label: 'India' },
+  { code: 'CA',  short: 'CA',  label: 'Canada' },
+  { code: 'AU',  short: 'AU',  label: 'Australia' },
+];
+
+const GENRES = [
+  'All','Entertainment','Movies','Infotainment','Sports','News','Kids',
+  'Lifestyle','Music','Devotional','Business News','Comedy',
+];
+
+const GENRE_ICONS: Record<string, string> = {
+  All: 'view-grid-outline',
+  Entertainment: 'drama-masks',
+  Movies: 'movie-open-outline',
+  Infotainment: 'information-outline',
+  Sports: 'soccer',
+  News: 'newspaper-variant-outline',
+  Kids: 'teddy-bear',
+  Lifestyle: 'heart-outline',
+  Music: 'music-note',
+  Devotional: 'meditation',
+  'Business News': 'chart-line',
+  Comedy: 'emoticon-happy-outline',
+};
+
+// Channel → country. Uses `country` / `countryCode` if your Channel has one,
+// otherwise assumes India (your existing Hindi/Tamil/... playlist).
+const getCountry = (ch: Channel): string => {
+  const raw = String(
+    (ch as any).country ?? (ch as any).countryCode ?? 'IN',
+  ).toUpperCase();
+  return raw === 'GB' ? 'UK' : raw;
+};
+const getGenre = (ch: Channel): string => ch.excelGenre || ch.group || '';
+const chNum = (ch: Channel): string =>
+  ch.number != null ? String(ch.number).padStart(2, '0') : '';
+
+const keyExtractor = (item: Channel, index: number) =>
+  String(item.id ?? `ch-${index}`);
+
+// ─── Tiny helpers ─────────────────────────────────────────────────────────────
+const useFocus = () => {
+  const [focused, setFocused] = useState(false);
+  const onFocus = useCallback(() => setFocused(true), []);
+  const onBlur = useCallback(() => setFocused(false), []);
+  return { focused, onFocus, onBlur };
+};
+
+const fmtTime = () => {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+// Own component so the 20s tick re-renders one <Text>, not the screen.
+const Clock = React.memo(({ style }: { style: any }) => {
+  const [t, setT] = useState(fmtTime());
+  useEffect(() => {
+    const i = setInterval(() => setT(fmtTime()), 20000);
+    return () => clearInterval(i);
+  }, []);
+  return <Text style={style}>{t}</Text>;
+});
+
+// Focus → featured card bridge (TV). Debounced so fast D-pad scrolling only
+// re-renders the featured card once the user settles.
+const focusStore = {
+  subs: new Set<(c: Channel) => void>(),
+  timer: null as ReturnType<typeof setTimeout> | null,
+  set(c: Channel) {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.subs.forEach(f => f(c)), 90);
+  },
+};
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  TV HOME  (Figma 1920×1080, scaled by width/1920)
+// ═════════════════════════════════════════════════════════════════════════════
+const makeTv = (S: number) => {
+  const p = (n: number) => Math.round(n * S);
+  const st = StyleSheet.create({
+    root: { flex: 1, backgroundColor: '#0E1620' },
+
+    // header
+    header: {
+      height: p(144),
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: p(96),
+    },
+    hairline: {
+      position: 'absolute',
+      left: p(96),
+      right: p(96),
+      bottom: p(12),
+      height: 1,
+      backgroundColor: '#283548',
+    },
+    brand: { fontSize: p(32), lineHeight: p(39), fontWeight: '700', color: C.lime },
+    nav: { flexDirection: 'row', alignItems: 'center', marginLeft: p(72), gap: p(24) },
+    navItem: {
+      height: p(64),
+      paddingHorizontal: p(22),
+      borderRadius: p(18),
+      borderWidth: 2,
+      borderColor: 'transparent',
+      justifyContent: 'center',
+    },
+    navItemActive: { backgroundColor: '#243225' },
+    navText: { fontSize: p(26), lineHeight: p(31), fontWeight: '600', color: C.muted },
+    navTextActive: { color: C.text },
+    navUnderline: {
+      position: 'absolute',
+      top: p(66),
+      left: p(24),
+      width: p(91),
+      height: p(4),
+      borderRadius: 2,
+      backgroundColor: C.lime,
+    },
+    spacer: { flex: 1 },
+    searchBtn: {
+      width: p(64),
+      height: p(64),
+      borderRadius: p(32),
+      backgroundColor: '#1A2635',
+      borderWidth: 1,
+      borderColor: 'rgba(67,82,103,0.6)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    focusBorder: { borderColor: C.lime, borderWidth: 2 },
+    clock: {
+      marginLeft: p(70),
+      marginRight: p(27),
+      fontSize: p(26),
+      lineHeight: p(31),
+      fontWeight: '500',
+      color: C.muted,
+    },
+
+    // body
+    body: { flex: 1, flexDirection: 'row', paddingHorizontal: p(96), paddingTop: p(22) },
+    leftCol: { width: p(506) },
+    pageTitle: {
+      fontSize: p(48),
+      lineHeight: p(58),
+      fontWeight: '700',
+      letterSpacing: -1.44 * S,
+      color: C.text,
+    },
+    pageSub: {
+      marginTop: p(12),
+      fontSize: p(18),
+      lineHeight: p(22),
+      fontWeight: '500',
+      letterSpacing: 1.44 * S,
+      color: C.muted,
+    },
+    selectors: { flex: 1, flexDirection: 'row', marginTop: p(12), marginBottom: p(60) },
+    regionCol: { width: p(88) },
+    genreCol: { flex: 1, marginLeft: p(24) },
+    colLabel: {
+      fontSize: p(16),
+      lineHeight: p(19),
+      fontWeight: '500',
+      color: C.muted,
+      marginBottom: p(17),
+    },
+    row: {
+      height: p(60),
+      borderRadius: p(12),
+      borderWidth: 2,
+      borderColor: 'transparent',
+      marginBottom: p(16),
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    rowCenter: { justifyContent: 'center' },
+    rowSelected: { backgroundColor: C.limeBg },
+    rowFocused: { borderColor: C.lime },
+    regionCode: { fontSize: p(20), lineHeight: p(24), fontWeight: '600', color: C.muted },
+    regionCodeSel: { color: C.lime },
+    rowName: {
+      flex: 1,
+      marginLeft: p(16),
+      fontSize: p(23),
+      lineHeight: p(28),
+      fontWeight: '500',
+      color: C.muted,
+    },
+    rowNameSel: { color: C.lime, fontWeight: '600' },
+    rowCount: {
+      marginRight: p(26),
+      fontSize: p(18),
+      lineHeight: p(22),
+      fontWeight: '500',
+      color: '#8EA1B8',
+    },
+    rowCountSel: { color: C.lime },
+    divider: {
+      width: 1,
+      height: p(734),
+      marginLeft: p(24),
+      backgroundColor: '#28384B',
+      alignSelf: 'flex-start',
+    },
+
+    // right column
+    rightCol: { flex: 1, marginLeft: p(23) },
+    featured: {
+      height: p(278),
+      borderRadius: p(24),
+      borderWidth: 1,
+      borderColor: 'rgba(89,115,140,0.55)',
+      backgroundColor: '#0F1D2D',
+      overflow: 'hidden',
+      paddingLeft: p(32),
+    },
+    featLabel: {
+      marginTop: p(27),
+      fontSize: p(20),
+      lineHeight: p(24),
+      fontWeight: '700',
+      color: C.lime,
+    },
+    featTitle: {
+      marginTop: p(25),
+      maxWidth: p(720),
+      fontSize: p(52),
+      lineHeight: p(63),
+      fontWeight: '700',
+      letterSpacing: -1.04 * S,
+      color: C.text,
+    },
+    featSub: {
+      marginTop: p(6),
+      maxWidth: p(720),
+      fontSize: p(24),
+      lineHeight: p(29),
+      fontWeight: '400',
+      color: '#CAD6E5',
+    },
+    hdBadge: {
+      position: 'absolute',
+      top: p(25),
+      right: p(36),
+      width: p(88),
+      height: p(34),
+      borderRadius: p(8),
+      backgroundColor: '#152534',
+      borderWidth: 1,
+      borderColor: 'rgba(106,127,149,0.5)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    hdText: { fontSize: p(18), lineHeight: p(22), fontWeight: '600', color: '#E5EDF7' },
+    watchBtn: {
+      position: 'absolute',
+      top: p(94),
+      right: p(36),
+      width: p(304),
+      height: p(72),
+      borderRadius: p(14),
+      backgroundColor: C.lime,
+      borderWidth: 3,
+      borderColor: C.lime,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingLeft: p(25),
+    },
+    watchBtnFocused: { borderColor: '#FFFFFF' },
+    watchText: {
+      marginLeft: p(18),
+      fontSize: p(23),
+      lineHeight: p(28),
+      fontWeight: '600',
+      color: '#090C12',
+    },
+    browseRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: p(40),
+      marginBottom: p(24),
+    },
+    browseTitle: { fontSize: p(30), lineHeight: p(36), fontWeight: '600', color: C.text },
+    browseCount: { fontSize: p(22), lineHeight: p(27), fontWeight: '400', color: C.muted },
+
+    // grid card
+    cell: { marginBottom: p(26) },
+    card: {
+      width: p(274),
+      height: p(164),
+      borderRadius: p(18),
+      backgroundColor: '#152537',
+      borderWidth: 1,
+      borderColor: 'rgba(92,112,137,0.45)',
+      overflow: 'hidden',
+    },
+    cardActive: { borderColor: 'rgba(196,245,101,0.6)' },
+    // Only mounted on the single focused card — no shadow / elevation.
+    cardRing: {
+      ...StyleSheet.absoluteFillObject,
+      borderRadius: p(18),
+      borderWidth: 3,
+      borderColor: C.lime,
+    },
+    cardNum: {
+      position: 'absolute',
+      left: p(22),
+      top: p(20),
+      fontSize: p(20),
+      lineHeight: p(24),
+      fontWeight: '700',
+      letterSpacing: 1.6 * S,
+      color: C.lime,
+    },
+    cardQ: {
+      position: 'absolute',
+      left: p(193),
+      top: p(17),
+      width: p(60),
+      height: p(32),
+      borderRadius: p(8),
+      backgroundColor: '#101E2C',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cardQText: { fontSize: p(18), lineHeight: p(22), fontWeight: '500', color: '#D9E4F1' },
+    cardName: {
+      position: 'absolute',
+      left: p(22),
+      right: p(22),
+      top: p(64),
+      fontSize: p(28),
+      lineHeight: p(34),
+      fontWeight: '600',
+      letterSpacing: -0.56 * S,
+      color: C.text,
+    },
+    cardLogo: {
+      position: 'absolute',
+      right: p(18),
+      bottom: p(14),
+      width: p(110),
+      height: p(48),
+    },
+
+    guide: {
+      height: p(140),
+      borderTopWidth: 1,
+      borderTopColor: '#2C3A4C',
+      paddingTop: p(31),
+    },
+    guideText: { fontSize: p(20), lineHeight: p(24), fontWeight: '400', color: '#AABBD0' },
+  });
+  return { p, st };
+};
+type TvM = ReturnType<typeof makeTv>;
+
+const TVNavItem = React.memo(
+  ({ label, active, onPress, m }: { label: string; active: boolean; onPress: () => void; m: TvM }) => {
+    const { focused, onFocus, onBlur } = useFocus();
+    return (
+      <View>
+        <Pressable
+          focusable
+          onPress={onPress}
+          onFocus={onFocus}
+          onBlur={onBlur}
+          style={[m.st.navItem, active && m.st.navItemActive, focused && m.st.rowFocused]}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+        >
+          <Text style={[m.st.navText, active && m.st.navTextActive]}>{label}</Text>
+        </Pressable>
+        {active && <View style={m.st.navUnderline} />}
+      </View>
+    );
+  },
+);
+
+const TVSearch = React.memo(({ m }: { m: TvM }) => {
+  const { focused, onFocus, onBlur } = useFocus();
+  return (
+    <Pressable
+      focusable
+      onFocus={onFocus}
+      onBlur={onBlur}
+      onPress={() => { /* TODO: wire to your search screen (demo button) */ }}
+      style={[m.st.searchBtn, focused && m.st.focusBorder]}
+      accessibilityRole="button"
+      accessibilityLabel="Search"
+    >
+      <Icon name="magnify" size={m.p(30)} color={C.text} />
+    </Pressable>
+  );
+});
+
+const TVRegionRow = React.memo(
+  ({ code, short, selected, onSelect, m }: {
+    code: string; short: string; selected: boolean; onSelect: (c: string) => void; m: TvM;
+  }) => {
+    const { focused, onFocus, onBlur } = useFocus();
+    const press = useCallback(() => onSelect(code), [onSelect, code]);
+    return (
+      <Pressable
+        focusable
+        onPress={press}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        style={[m.st.row, m.st.rowCenter, selected && m.st.rowSelected, focused && m.st.rowFocused]}
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+      >
+        <Text style={[m.st.regionCode, selected && m.st.regionCodeSel]}>{short}</Text>
+      </Pressable>
+    );
+  },
+);
+
+const TVGenreRow = React.memo(
+  ({ genre, count, selected, onSelect, m }: {
+    genre: string; count: number; selected: boolean; onSelect: (g: string) => void; m: TvM;
+  }) => {
+    const { focused, onFocus, onBlur } = useFocus();
+    const press = useCallback(() => onSelect(genre), [onSelect, genre]);
+    return (
+      <Pressable
+        focusable
+        hasTVPreferredFocus={selected}
+        onPress={press}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        style={[m.st.row, selected && m.st.rowSelected, focused && m.st.rowFocused]}
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+      >
+        <View style={{ marginLeft: m.p(16) }}>
+          <Icon
+            name={GENRE_ICONS[genre] ?? 'television-classic'}
+            size={m.p(26)}
+            color={selected ? C.lime : '#A7B7CA'}
+          />
+        </View>
+        <Text style={[m.st.rowName, selected && m.st.rowNameSel]} numberOfLines={1}>
+          {genre === 'All' ? 'All channels' : genre}
+        </Text>
+        <Text style={[m.st.rowCount, selected && m.st.rowCountSel]}>{count}</Text>
+      </Pressable>
+    );
+  },
+);
+
+const TVCard = React.memo(
+  ({ channel, onPress, m }: { channel: Channel; onPress: (c: Channel) => void; m: TvM }) => {
+    const { focused, onFocus, onBlur } = useFocus();
+    const handleFocus = useCallback(() => {
+      onFocus();
+      focusStore.set(channel);
+    }, [onFocus, channel]);
+    const press = useCallback(() => onPress(channel), [onPress, channel]);
+    return (
+      <Pressable
+        focusable
+        onPress={press}
+        onFocus={handleFocus}
+        onBlur={onBlur}
+        style={m.st.card}
+        accessibilityRole="button"
+        accessibilityLabel={`Channel ${channel.number}: ${channel.name}`}
+      >
+        {!!channel.logo && (
+          <Image
+            source={{ uri: channel.logo }}
+            style={m.st.cardLogo}
+            resizeMode="contain"
+            fadeDuration={0}
+          />
+        )}
+        <Text style={m.st.cardNum}>{chNum(channel)}</Text>
+        {channel.isHD && (
+          <View style={m.st.cardQ}>
+            <Text style={m.st.cardQText}>HD</Text>
+          </View>
+        )}
+        <Text style={m.st.cardName} numberOfLines={1}>{channel.name}</Text>
+        {focused && <View pointerEvents="none" style={m.st.cardRing} />}
+      </Pressable>
+    );
+  },
+);
+
+const TVFeatured = React.memo(
+  ({ fallback, onWatch, m }: { fallback: Channel | undefined; onWatch: (c: Channel) => void; m: TvM }) => {
+    const [focusedCh, setFocusedCh] = useState<Channel | null>(null);
+    const btn = useFocus();
+    useEffect(() => {
+      focusStore.subs.add(setFocusedCh);
+      return () => { focusStore.subs.delete(setFocusedCh); };
+    }, []);
+    // List changed (filter) → forget the stale focused channel.
+    useEffect(() => { setFocusedCh(null); }, [fallback?.id]);
+
+    const ch = focusedCh ?? fallback;
+    const watch = useCallback(() => { if (ch) onWatch(ch); }, [ch, onWatch]);
+    if (!ch) return null;
+
+    return (
+      <View style={m.st.featured}>
+        <Text style={m.st.featLabel}>{`ON NOW  /  CHANNEL ${chNum(ch)}`}</Text>
+        <Text style={m.st.featTitle} numberOfLines={1}>{ch.name}</Text>
+        <Text style={m.st.featSub} numberOfLines={1}>
+          {`${getGenre(ch) || 'Live'} · 24-hour coverage`}
+        </Text>
+
+        {ch.isHD && (
+          <View style={m.st.hdBadge}>
+            <Text style={m.st.hdText}>HD</Text>
+          </View>
+        )}
+
+        <Pressable
+          focusable
+          onPress={watch}
+          onFocus={btn.onFocus}
+          onBlur={btn.onBlur}
+          style={[m.st.watchBtn, btn.focused && m.st.watchBtnFocused]}
+          accessibilityRole="button"
+          accessibilityLabel="Watch channel"
+        >
+          <Icon name="play" size={m.p(32)} color="#090C12" />
+          <Text style={m.st.watchText}>Watch channel</Text>
+        </Pressable>
+      </View>
+    );
+  },
+);
+
+interface TVHomeProps {
+  m: TvM;
+  channels: Channel[];
+  selectedCountry: string;
+  selectedGenre: string;
+  genreCounts: Record<string, number>;
+  onCountry: (c: string) => void;
+  onGenre: (g: string) => void;
+  onSelect: (c: Channel) => void;
+  onSports: () => void;
+}
+
+const TVHome: React.FC<TVHomeProps> = React.memo(
+  ({ m, channels, selectedCountry, selectedGenre, genreCounts, onCountry, onGenre, onSelect, onSports }) => {
+    const { p, st } = m;
+    const COLS = 4;
+    const rowH = p(164) + p(26);
+
+    const renderItem = useCallback(
+      ({ item }: { item: Channel }) => (
+        <View style={st.cell}>
+          <TVCard channel={item} onPress={onSelect} m={m} />
+        </View>
+      ),
+      [m, st, onSelect],
+    );
+    const getItemLayout = useCallback(
+      (_: any, index: number) => ({ length: rowH, offset: rowH * index, index }), // index = row
+      [rowH],
+    );
+
+    return (
+      <View style={st.root}>
+        {/* Header */}
+        <View style={st.header}>
+          <Text style={st.brand}>{APP_CONFIG.APP_NAME}</Text>
+          <View style={st.nav}>
+            <TVNavItem label="Live TV" active onPress={() => {}} m={m} />
+            <TVNavItem label="Sports" active={false} onPress={onSports} m={m} />
+          </View>
+          <View style={st.spacer} />
+          <TVSearch m={m} />
+          <Clock style={st.clock} />
+          <View style={st.hairline} />
+        </View>
+
+        <View style={st.body}>
+          {/* Left: title + Region + Genre */}
+          <View style={st.leftCol}>
+            <Text style={st.pageTitle}>Live TV</Text>
+            <Text style={st.pageSub}>{`${channels.length} CHANNELS`}</Text>
+
+            <View style={st.selectors}>
+              <View style={st.regionCol}>
+                <Text style={st.colLabel}>REGION</Text>
+                <ScrollView showsVerticalScrollIndicator={false}>
+                  {COUNTRIES.map(c => (
+                    <TVRegionRow
+                      key={c.code}
+                      code={c.code}
+                      short={c.short}
+                      selected={selectedCountry === c.code}
+                      onSelect={onCountry}
+                      m={m}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+
+              <View style={st.genreCol}>
+                <Text style={st.colLabel}>GENRE</Text>
+                <ScrollView showsVerticalScrollIndicator={false}>
+                  {GENRES.map(g => (
+                    <TVGenreRow
+                      key={g}
+                      genre={g}
+                      count={genreCounts[g] ?? 0}
+                      selected={selectedGenre === g}
+                      onSelect={onGenre}
+                      m={m}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+            </View>
+          </View>
+
+          <View style={st.divider} />
+
+          {/* Right: featured + grid + remote guide */}
+          <View style={st.rightCol}>
+            <TVFeatured fallback={channels[0]} onWatch={onSelect} m={m} />
+
+            <View style={st.browseRow}>
+              <Text style={st.browseTitle}>Browse channels</Text>
+              <Text style={st.browseCount}>{`${channels.length} channels`}</Text>
+            </View>
+
+            <FlatList
+              style={{ flex: 1 }}
+              data={channels}
+              renderItem={renderItem}
+              keyExtractor={keyExtractor}
+              numColumns={COLS}
+              columnWrapperStyle={{ gap: p(26) }}
+              showsVerticalScrollIndicator={false}
+              getItemLayout={getItemLayout}
+              initialNumToRender={COLS * 3}
+              maxToRenderPerBatch={COLS * 2}
+              windowSize={9}
+              updateCellsBatchingPeriod={50}
+              removeClippedSubviews
+              ListEmptyComponent={
+                <View style={styles.emptyState}>
+                  <Icon name="television-off" size={46} color="#1e293b" />
+                  <Text style={styles.emptyTitle}>No channels found</Text>
+                  <Text style={styles.emptySubtitle}>Try changing Region or Genre</Text>
+                </View>
+              }
+            />
+
+            <View style={st.guide}>
+              <Text style={st.guideText}>
+                {'OK  Watch channel       ↑ ↓ ← →  Browse       Back  Exit'}
+              </Text>
+            </View>
+          </View>
+        </View>
+      </View>
+    );
+  },
+);
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  PHONE HOME  (Figma 390×844 portrait, dp 1:1)
+// ═════════════════════════════════════════════════════════════════════════════
+const PH_HEADER_H = 18 + 172 + 24 + 22 + 18; // list header height, for getItemLayout
+const PH_CARD_GAP_Y = 12;
+const PH_CARD_GAP_X = 16;
+const PH_PRIMARY_GENRES = ['All', 'News', 'Movies'];
+const PH_MORE_GENRES = GENRES.filter(g => !PH_PRIMARY_GENRES.includes(g));
+
+const PhoneCard = React.memo(
+  ({ channel, isActive, w, h, onPress }: {
+    channel: Channel; isActive: boolean; w: number; h: number; onPress: (c: Channel) => void;
+  }) => {
+    const press = useCallback(() => onPress(channel), [onPress, channel]);
+    return (
+      <Pressable
+        onPress={press}
+        style={({ pressed }) => [
+          ph.card,
+          { width: w, height: h },
+          isActive && ph.cardActive,
+          pressed && { opacity: 0.85 },
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel={`Channel ${channel.number}: ${channel.name}`}
+        accessibilityState={{ selected: isActive }}
+      >
+      {!!channel.logo && (
+  <Image
+    source={{ uri: channel.logo }}
+    style={ph.cardLogo}
+    resizeMode="contain"
+    fadeDuration={0}
+  />
+)}
+
+{channel.isHD && (
+  <View style={ph.cardBadge}>
+    <Text style={ph.cardBadgeText}>HD</Text>
+  </View>
+)}
+
+<Text style={ph.cardName} numberOfLines={1}>
+  {channel.name}
+</Text>
+      </Pressable>
+    );
+  },
+);
+
+interface PhoneHomeProps {
+  statusH: number;
+  width: number;
+  channels: Channel[];
+  playingId?: string | number;
+  selectedCountry: string;
+  selectedGenre: string;
+  onCountry: (c: string) => void;
+  onGenre: (g: string) => void;
+  onSelect: (c: Channel) => void;
+  onSports: () => void;
+}
+
+const PhoneHome: React.FC<PhoneHomeProps> = React.memo(
+  ({ statusH, width, channels, playingId, selectedCountry, selectedGenre, onCountry, onGenre, onSelect, onSports }) => {
+    const [countryOpen, setCountryOpen] = useState(false);
+    const [moreOpen, setMoreOpen] = useState(false);
+
+    const cardW = Math.floor((width - 48 - PH_CARD_GAP_X) / 2);
+    const cardH = Math.round((cardW * 98) / 163);
+    const country = COUNTRIES.find(c => c.code === selectedCountry) ?? COUNTRIES[0];
+    const moreActive = PH_MORE_GENRES.includes(selectedGenre);
+    const featured = channels[0];
+
+    const renderItem = useCallback(
+      ({ item }: { item: Channel }) => (
+        <View style={{ marginBottom: PH_CARD_GAP_Y }}>
+          <PhoneCard
+            channel={item}
+            isActive={playingId === item.id}
+            w={cardW}
+            h={cardH}
+            onPress={onSelect}
+          />
+        </View>
+      ),
+      [cardW, cardH, playingId, onSelect],
+    );
+    const getItemLayout = useCallback(
+      (_: any, index: number) => {
+        const len = cardH + PH_CARD_GAP_Y;
+        return { length: len, offset: PH_HEADER_H + len * index, index }; // index = row
+      },
+      [cardH],
+    );
+
+    const watchFeatured = useCallback(() => { if (featured) onSelect(featured); }, [featured, onSelect]);
+
+    const header = (
+      <View style={{ paddingTop: 18 }}>
+        {featured && (
+          <Pressable
+            onPress={watchFeatured}
+            style={ph.featured}
+            accessibilityRole="button"
+            accessibilityLabel={`Watch ${featured.name}`}
+          >
+            <Text style={ph.featLabel}>{`ON NOW  /  CHANNEL ${chNum(featured)}`}</Text>
+            <Text style={ph.featTitle} numberOfLines={1}>{featured.name}</Text>
+            <Text style={ph.featSub} numberOfLines={1}>
+              {`${getGenre(featured) || 'Live'} · 24-hour coverage`}
+            </Text>
+            <View style={ph.featPlay}>
+              <Icon name="play" size={24} color="#090C12" />
+            </View>
+          </Pressable>
+        )}
+        <View style={ph.listTitleRow}>
+          <Text style={ph.listTitle}>{selectedGenre === 'All' ? 'All channels' : selectedGenre}</Text>
+          <Text style={ph.listCount}>{`${channels.length} channels`}</Text>
+        </View>
+      </View>
+    );
+
+    return (
+      <View style={ph.root}>
+        {/* Header: title · country · search */}
+        <View style={[ph.header, { paddingTop: statusH + 18 }]}>
+          <Text style={ph.title}>Live TV</Text>
+          <Pressable
+            style={ph.countryBtn}
+            onPress={() => setCountryOpen(o => !o)}
+            accessibilityRole="button"
+            accessibilityLabel="Choose country"
+          >
+            <Text style={ph.countryText}>{country.label}</Text>
+            <Icon name="chevron-down" size={18} color={C.lime} />
+          </Pressable>
+          <Pressable
+            style={ph.searchBtn}
+            onPress={() => { /* TODO: wire to your search screen (demo button) */ }}
+            accessibilityRole="button"
+            accessibilityLabel="Search"
+          >
+            <Icon name="magnify" size={24} color={C.text} />
+          </Pressable>
+        </View>
+
+        {/* Genre chips */}
+        <View style={ph.chipsRow}>
+          {PH_PRIMARY_GENRES.map(g => (
+            <Pressable
+              key={g}
+              onPress={() => onGenre(g)}
+              style={[ph.chip, selectedGenre === g && ph.chipActive]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: selectedGenre === g }}
+            >
+              <Text style={[ph.chipText, selectedGenre === g && ph.chipTextActive]}>{g}</Text>
+            </Pressable>
+          ))}
+          <Pressable
+            onPress={() => setMoreOpen(o => !o)}
+            style={[ph.chip, moreActive && ph.chipActive]}
+            accessibilityRole="button"
+          >
+            <Text style={[ph.chipText, moreActive && ph.chipTextActive]} numberOfLines={1}>
+              {moreActive ? selectedGenre : 'More'}
+            </Text>
+            <Icon
+              name={moreOpen ? 'chevron-up' : 'chevron-down'}
+              size={16}
+              color={moreActive ? '#090C12' : C.muted}
+            />
+          </Pressable>
+        </View>
+        {moreOpen && (
+          <View style={ph.morePanel}>
+            {PH_MORE_GENRES.map(g => (
+              <Pressable
+                key={g}
+                onPress={() => { onGenre(g); setMoreOpen(false); }}
+                style={[ph.chip, ph.chipSmall, selectedGenre === g && ph.chipActive]}
+              >
+                <Text style={[ph.chipText, selectedGenre === g && ph.chipTextActive]}>{g}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+
+        <FlatList
+          style={{ flex: 1 }}
+          data={channels}
+          renderItem={renderItem}
+          keyExtractor={keyExtractor}
+          numColumns={2}
+          columnWrapperStyle={{ gap: PH_CARD_GAP_X, paddingHorizontal: 24 }}
+          ListHeaderComponent={header}
+          contentContainerStyle={{ paddingBottom: 12 }}
+          showsVerticalScrollIndicator={false}
+          getItemLayout={getItemLayout}
+          initialNumToRender={10}
+          maxToRenderPerBatch={8}
+          windowSize={7}
+          removeClippedSubviews
+          ListEmptyComponent={
+            <View style={styles.emptyState}>
+              <Icon name="television-off" size={46} color="#1e293b" />
+              <Text style={styles.emptyTitle}>No channels found</Text>
+              <Text style={styles.emptySubtitle}>Try changing Country or Genre</Text>
+            </View>
+          }
+        />
+
+        {/* Bottom nav: Live TV · Sports */}
+        <View style={ph.nav}>
+          <Pressable style={ph.navItem} accessibilityRole="button" accessibilityState={{ selected: true }}>
+            <View style={[ph.navPill, ph.navPillActive]}>
+              <Icon name="television" size={22} color={C.lime} />
+            </View>
+            <Text style={[ph.navLabel, { color: C.lime }]}>Live TV</Text>
+            <View style={ph.navUnderline} />
+          </Pressable>
+          <Pressable style={ph.navItem} onPress={onSports} accessibilityRole="button">
+            <View style={ph.navPill}>
+              <Icon name="trophy-outline" size={22} color={C.muted} />
+            </View>
+            <Text style={ph.navLabel}>Sports</Text>
+          </Pressable>
+        </View>
+
+        {/* Country dropdown (plain absolute view — no Modal) */}
+        {countryOpen && (
+          <>
+            <Pressable style={ph.backdrop} onPress={() => setCountryOpen(false)} />
+            <View style={[ph.menu, { top: statusH + 18 + 44 + 4 }]}>
+              {COUNTRIES.map(c => {
+                const sel = c.code === selectedCountry;
+                return (
+                  <Pressable
+                    key={c.code}
+                    style={ph.menuRow}
+                    onPress={() => { onCountry(c.code); setCountryOpen(false); }}
+                  >
+                    <Text style={[ph.menuText, sel && { color: C.lime, fontWeight: '700' }]}>{c.label}</Text>
+                    <Text style={ph.menuCode}>{c.short}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </>
+        )}
+      </View>
+    );
+  },
+);
+
+const ph = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#0D131C' },
+
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingBottom: 28,
+  },
+  title: {
+    flex: 1,
+    fontSize: 30,
+    lineHeight: 36,
+    fontWeight: '700',
+    letterSpacing: -0.9,
+    color: C.text,
+  },
+  countryBtn: {
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: '#182230',
+    paddingLeft: 12,
+    paddingRight: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginRight: 10,
+  },
+  countryText: { fontSize: 12, lineHeight: 15, fontWeight: '500', color: C.text, marginRight: 4 },
+  searchBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: '#1B2533',
+    borderWidth: 1,
+    borderColor: 'rgba(52,65,83,0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  chipsRow: { flexDirection: 'row', paddingHorizontal: 24, gap: 10 },
+  chip: {
+    height: 40,
+    borderRadius: 12,
+    paddingHorizontal: 17,
+    backgroundColor: '#182230',
+    borderWidth: 1,
+    borderColor: 'rgba(61,75,96,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 2,
+  },
+  chipSmall: { height: 34, paddingHorizontal: 13 },
+  chipActive: { backgroundColor: C.lime, borderColor: C.lime },
+  chipText: { fontSize: 12, lineHeight: 15, fontWeight: '500', color: C.muted },
+  chipTextActive: { color: '#090C12', fontWeight: '600' },
+  morePanel: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 24, paddingTop: 10, gap: 8 },
+
+  featured: {
+    marginHorizontal: 24,
+    height: 172,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(83,103,125,0.5)',
+    backgroundColor: '#0F1D2D',
+    overflow: 'hidden',
+    paddingLeft: 18,
+    paddingRight: 100,
+    marginBottom: 24,
+  },
+  featLabel: { marginTop: 18, fontSize: 10, lineHeight: 12, fontWeight: '700', color: C.lime },
+  featTitle: {
+    marginTop: 15,
+    fontSize: 24,
+    lineHeight: 29,
+    fontWeight: '600',
+    letterSpacing: -0.48,
+    color: C.text,
+  },
+  featSub: { marginTop: 9, fontSize: 12, lineHeight: 15, fontWeight: '400', color: '#C8D2DF' },
+  featPlay: {
+    position: 'absolute',
+    top: 58,
+    right: 44,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: C.lime,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  listTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 24,
+    marginBottom: 18,
+    height: 22,
+  },
+  listTitle: { fontSize: 18, lineHeight: 22, fontWeight: '600', color: C.text },
+  listCount: { fontSize: 12, lineHeight: 15, fontWeight: '400', color: C.muted },
+
+  card: {
+    borderRadius: 14,
+    backgroundColor: '#152537',
+    borderWidth: 1,
+    borderColor: 'rgba(75,93,112,0.4)',
+    overflow: 'hidden',
+  },
+  cardActive: { borderWidth: 1.5, borderColor: 'rgba(139,185,86,0.65)' },
+  cardNum: {
+    position: 'absolute',
+    left: 12,
+    top: 12,
+    fontSize: 11,
+    lineHeight: 13,
+    fontWeight: '700',
+    color: C.lime,
+  },
+  cardBadge: {
+    position: 'absolute',
+    right: 12,
+    top: 10,
+    width: 28,
+    height: 18,
+    borderRadius: 5,
+    backgroundColor: '#101C25',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardBadgeText: { fontSize: 9, lineHeight: 11, fontWeight: '500', color: '#D5DEEA' },
+ cardName: {
+  position: 'absolute',
+  left: 6,
+  right: 6,
+  bottom: 8,
+  fontSize: 12,
+  lineHeight: 15,
+  fontWeight: '600',
+  letterSpacing: -0.1,
+  color: C.text,
+  textAlign: 'center',
+},
+cardLogo: {
+  position: 'absolute',
+  top: 8,
+  left: 8,
+  right: 8,
+  bottom: 30,
+  width: undefined,
+  height: undefined,
+},
+  nav: {
+    height: 76,
+    flexDirection: 'row',
+    backgroundColor: '#101925',
+    borderTopWidth: 1,
+    borderTopColor: '#2C394B',
+  },
+  navItem: { flex: 1, alignItems: 'center', paddingTop: 6 },
+  navPill: { width: 68, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  navPillActive: { backgroundColor: '#2D3B2A' },
+  navLabel: { marginTop: 2, fontSize: 11, lineHeight: 13, fontWeight: '500', color: C.muted },
+  navUnderline: {
+    position: 'absolute',
+    bottom: 8,
+    width: 24,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: C.lime,
+  },
+
+  backdrop: { ...StyleSheet.absoluteFillObject, zIndex: 19 },
+  menu: {
+    position: 'absolute',
+    right: 24,
+    width: 210,
+    backgroundColor: '#182230',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(61,75,96,0.7)',
+    paddingVertical: 6,
+    zIndex: 20,
+    elevation: 20,
+  },
+  menuRow: {
+    height: 40,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  menuText: { fontSize: 13, fontWeight: '500', color: C.text },
+  menuCode: { fontSize: 11, fontWeight: '600', color: C.muted },
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
-// ChannelCard
+// RecCard — the ORIGINAL card, kept as-is only for the phone "Now Playing →
+// Up Next" list so that page does not change. (Not used by the new home.)
 // ─────────────────────────────────────────────────────────────────────────────
 interface CardProps {
   channel: Channel;
   isActive: boolean;
   cardWidth: number;
-  // Stable function reference expected — pass `handleChannelSelect` directly
-  // from the parent rather than an inline arrow function, so React.memo below
-  // can actually skip re-rendering cards whose props haven't changed. This
-  // matters a lot at ~500 items; see PERFORMANCE FIX note at top of file.
   onPress: (channel: Channel) => void;
-  preferredFocus?: boolean;
-  // Only ever passed for the first grid card (index 0), so the Genre filter
-  // row can hand focus off to a known target via nextFocusDown. NOT a
-  // per-card registry anymore — see PERFORMANCE FIX note at top of file.
-  innerRef?: Ref<any>;
 }
 
-const ChannelCard: React.FC<CardProps> = React.memo(
-  ({ channel, isActive, cardWidth, onPress, preferredFocus, innerRef }) => {
+const RecCard: React.FC<CardProps> = React.memo(
+  ({ channel, isActive, cardWidth, onPress }) => {
     const [isFocused, setIsFocused] = useState(false);
     const [isPressed, setIsPressed] = useState(false);
     const scaleAnim = useRef(new Animated.Value(1)).current;
 
     const handlePressIn = useCallback(() => {
       setIsPressed(true);
-      Animated.spring(scaleAnim, {
-        toValue: 0.93,
-        useNativeDriver: true,
-        speed: 30,
-        bounciness: 4,
-      }).start();
+      Animated.spring(scaleAnim, { toValue: 0.93, useNativeDriver: true, speed: 30, bounciness: 4 }).start();
     }, [scaleAnim]);
 
     const handlePressOut = useCallback(() => {
       setIsPressed(false);
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        useNativeDriver: true,
-        speed: 20,
-        bounciness: 6,
-      }).start();
+      Animated.spring(scaleAnim, { toValue: 1, useNativeDriver: true, speed: 20, bounciness: 6 }).start();
     }, [scaleAnim]);
 
-    // Plain state, no animation. Focus visibility comes from the border/glow
-    // styles below. An Animated.spring here used to fire on every single
-    // D-pad move across up to 500 cards — removed as part of the TV
-    // performance fix (see top-of-file note).
     const handleFocus = useCallback(() => setIsFocused(true), []);
     const handleBlur = useCallback(() => setIsFocused(false), []);
-
     const handlePress = useCallback(() => onPress(channel), [onPress, channel]);
 
     const cardH = Math.round(cardWidth * 0.72);
@@ -231,9 +1266,7 @@ const ChannelCard: React.FC<CardProps> = React.memo(
     return (
       <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
         <Pressable
-          ref={innerRef}
           focusable
-          hasTVPreferredFocus={!!preferredFocus}
           style={[
             cardStyles.card,
             { width: cardWidth, height: cardH },
@@ -264,18 +1297,10 @@ const ChannelCard: React.FC<CardProps> = React.memo(
 
           <View style={[cardStyles.logoBox, { height: cardH - 40 }]}>
             {hasLogo ? (
-              <Image
-                source={{ uri: channel.logo }}
-                style={cardStyles.logo}
-                resizeMode="contain"
-              />
+              <Image source={{ uri: channel.logo }} style={cardStyles.logo} resizeMode="contain" />
             ) : (
               <View style={cardStyles.logoFallback}>
-                <Icon
-                  name="television-play"
-                  size={isTV ? 32 : 28}
-                  color={isActive ? '#60a5fa' : '#1e3a5f'}
-                />
+                <Icon name="television-play" size={28} color={isActive ? '#60a5fa' : '#1e3a5f'} />
                 <Text style={[cardStyles.logoInitials, isActive && cardStyles.logoInitialsActive]}>
                   {channel.name.slice(0, 3).toUpperCase()}
                 </Text>
@@ -296,10 +1321,7 @@ const ChannelCard: React.FC<CardProps> = React.memo(
           </View>
 
           <View style={[cardStyles.nameStrip, isActive && cardStyles.nameStripActive]}>
-            <Text
-              style={[cardStyles.channelName, isActive && cardStyles.channelNameActive]}
-              numberOfLines={1}
-            >
+            <Text style={[cardStyles.channelName, isActive && cardStyles.channelNameActive]} numberOfLines={1}>
               {channel.name}
             </Text>
           </View>
@@ -317,12 +1339,6 @@ const cardStyles = StyleSheet.create({
     borderColor: 'rgba(30,41,59,0.9)',
     overflow: 'hidden',
     position: 'relative',
-    // NOTE: no shadow/elevation here on purpose — see PERFORMANCE FIX note
-    // at the top of the file. With ~500 channels, applying elevation to
-    // every mounted card (even unfocused ones) was one of the most
-    // expensive things forcing Android to composite hundreds of software
-    // shadow layers. Only the active/focused states below opt back into
-    // it, which is at most 1–2 cards on screen at any time.
   },
   cardActive: {
     borderColor: '#3b82f6',
@@ -334,32 +1350,27 @@ const cardStyles = StyleSheet.create({
     shadowRadius: 12,
     elevation: 9,
   },
-  // TV: much thicker/brighter than phone so it reads clearly at viewing
-  // distance.
   cardFocused: {
     borderColor: '#818cf8',
-    borderWidth: isTV ? 4 : 2,
+    borderWidth: 2,
     backgroundColor: 'rgba(99,102,241,0.12)',
     shadowColor: '#818cf8',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: isTV ? 0.75 : 0.45,
-    shadowRadius: isTV ? 16 : 10,
-    elevation: isTV ? 14 : 8,
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+    elevation: 8,
   },
   cardFocusedActive: {
     borderColor: '#60a5fa',
-    borderWidth: isTV ? 4.5 : 2.5,
+    borderWidth: 2.5,
     backgroundColor: 'rgba(29,78,216,0.25)',
     shadowColor: '#60a5fa',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: isTV ? 0.8 : 0.6,
-    shadowRadius: isTV ? 18 : 14,
-    elevation: isTV ? 16 : 11,
+    shadowOpacity: 0.6,
+    shadowRadius: 14,
+    elevation: 11,
   },
-  cardPressed: {
-    borderColor: '#93c5fd',
-    backgroundColor: 'rgba(59,130,246,0.22)',
-  },
+  cardPressed: { borderColor: '#93c5fd', backgroundColor: 'rgba(59,130,246,0.22)' },
   glowRing: {
     ...StyleSheet.absoluteFillObject,
     borderRadius: 16,
@@ -367,10 +1378,7 @@ const cardStyles = StyleSheet.create({
     borderColor: 'transparent',
   },
   glowRingActive:  { borderColor: 'rgba(59,130,246,0.35)' },
-  glowRingFocused: {
-    borderColor: isTV ? 'rgba(129,140,248,0.55)' : 'rgba(129,140,248,0.30)',
-    borderWidth: isTV ? 3 : 2,
-  },
+  glowRingFocused: { borderColor: 'rgba(129,140,248,0.30)', borderWidth: 2 },
 
   logoBox: {
     width: '100%',
@@ -381,12 +1389,7 @@ const cardStyles = StyleSheet.create({
   },
   logo: { width: '80%', height: '75%' },
   logoFallback: { alignItems: 'center', justifyContent: 'center', gap: 5 },
-  logoInitials: {
-    fontSize: isTV ? 12 : 10,
-    fontWeight: '800',
-    color: '#1e3a5f',
-    letterSpacing: 1,
-  },
+  logoInitials: { fontSize: 10, fontWeight: '800', color: '#1e3a5f', letterSpacing: 1 },
   logoInitialsActive: { color: '#60a5fa' },
 
   hdBadge: {
@@ -419,18 +1422,12 @@ const cardStyles = StyleSheet.create({
     backgroundColor: 'rgba(15,30,70,0.95)',
     borderTopColor: 'rgba(59,130,246,0.4)',
   },
-  channelName: {
-    fontSize: isTV ? 13 : 12,
-    fontWeight: '700',
-    color: '#94a3b8',
-    letterSpacing: 0.1,
-    textAlign: 'center',
-  },
+  channelName: { fontSize: 12, fontWeight: '700', color: '#94a3b8', letterSpacing: 0.1, textAlign: 'center' },
   channelNameActive: { color: '#e2e8f0' },
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SectionHeader  (unchanged)
+// SectionHeader (unchanged — used by the Now Playing "Up Next" block)
 // ─────────────────────────────────────────────────────────────────────────────
 const SectionHeader: React.FC<{
   icon: string;
@@ -451,9 +1448,7 @@ const SectionHeader: React.FC<{
     )}
     {badge && (
       <View style={[sectionHeaderStyles.textBadge, { borderColor: iconColor + '66' }]}>
-        <Text style={[sectionHeaderStyles.textBadgeText, { color: iconColor }]}>
-          {badge}
-        </Text>
+        <Text style={[sectionHeaderStyles.textBadgeText, { color: iconColor }]}>{badge}</Text>
       </View>
     )}
     <View style={sectionHeaderStyles.line} />
@@ -461,13 +1456,7 @@ const SectionHeader: React.FC<{
 );
 
 const sectionHeaderStyles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 8,
-  },
+  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10, gap: 8 },
   iconWrap: {
     width: 24,
     height: 24,
@@ -477,13 +1466,7 @@ const sectionHeaderStyles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(3,7,18,0.8)',
   },
-  title: {
-    fontSize: isTV ? 12 : 11,
-    fontWeight: '800',
-    color: '#475569',
-    letterSpacing: 1.1,
-    textTransform: 'uppercase',
-  },
+  title: { fontSize: 11, fontWeight: '800', color: '#475569', letterSpacing: 1.1, textTransform: 'uppercase' },
   countBadge: {
     backgroundColor: 'rgba(30,41,59,0.9)',
     borderRadius: 8,
@@ -505,154 +1488,10 @@ const sectionHeaderStyles = StyleSheet.create({
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// FilterChip / FilterChips
-// ─────────────────────────────────────────────────────────────────────────────
-const LANGUAGES = [
-  'All','Hindi','English','Marathi','Bengali','Telugu',
-  'Tamil','Kannada','Gujarati','Odia','Malayalam','Punjabi',
-];
-const GENRES = [
-  'All','Entertainment','Movies', 'Infotainment' , 'Sports','News','Kids',
-  'Lifestyle','Music','Devotional','Business News','Comedy',
-];
-
-interface FilterChipProps {
-  label: string;
-  active: boolean;
-  variant: 'lang' | 'genre';
-  onPress: () => void;
-  nextFocusDown?: number;
-}
-
-const FilterChip: React.FC<FilterChipProps> = React.memo(
-  ({ label, active, variant, onPress, nextFocusDown }) => {
-    const [isFocused, setIsFocused] = useState(false);
-    const focusColor = variant === 'lang' ? '#60a5fa' : '#a78bfa';
-
-    return (
-      <Pressable
-        focusable
-        nextFocusDown={nextFocusDown}
-        style={[
-          chipStyles.chip,
-          active && (variant === 'lang' ? chipStyles.chipLangActive : chipStyles.chipGenreActive),
-          isFocused && chipStyles.chipFocused,
-          isFocused && { borderColor: focusColor },
-        ]}
-        onPress={onPress}
-        onFocus={() => setIsFocused(true)}
-        onBlur={() => setIsFocused(false)}
-        accessible
-        accessibilityLabel={label}
-        accessibilityRole="button"
-        accessibilityState={{ selected: active }}
-      >
-        <Text
-          style={[
-            chipStyles.chipText,
-            active && chipStyles.chipTextActive,
-            isFocused && chipStyles.chipTextFocused,
-          ]}
-        >
-          {label}
-        </Text>
-      </Pressable>
-    );
-  },
-);
-
-interface FilterChipsProps {
-  selectedLanguage: string;
-  selectedGenre: string;
-  onLanguageChange: (l: string) => void;
-  onGenreChange: (g: string) => void;
-  // TV-only: native tag of the grid's first card, wired as nextFocusDown on
-  // the genre row (see FilterChip above).
-  gridFocusDownTarget?: number;
-}
-
-const FilterChips: React.FC<FilterChipsProps> = ({
-  selectedLanguage, selectedGenre, onLanguageChange, onGenreChange, gridFocusDownTarget,
-}) => (
-  <View style={chipStyles.wrapper}>
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={chipStyles.row}
-      keyboardShouldPersistTaps="always"
-    >
-      <View style={chipStyles.rowLabel}>
-        <Icon name="translate" size={10} color="#3b82f6" />
-      </View>
-      {LANGUAGES.map(lang => (
-        <FilterChip
-          key={lang}
-          label={lang}
-          active={selectedLanguage === lang}
-          variant="lang"
-          onPress={() => onLanguageChange(lang)}
-        />
-      ))}
-    </ScrollView>
-
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={chipStyles.row}
-      keyboardShouldPersistTaps="always"
-    >
-      <View style={chipStyles.rowLabel}>
-        <Icon name="filmstrip" size={10} color="#8b5cf6" />
-      </View>
-      {GENRES.map(genre => (
-        <FilterChip
-          key={genre}
-          label={genre}
-          active={selectedGenre === genre}
-          variant="genre"
-          onPress={() => onGenreChange(genre)}
-          nextFocusDown={gridFocusDownTarget}
-        />
-      ))}
-    </ScrollView>
-  </View>
-);
-
-const chipStyles = StyleSheet.create({
-  wrapper: {
-    backgroundColor: 'rgba(3,7,18,0.98)',
-    borderBottomWidth: 1,
-    borderBottomColor: '#0f172a',
-    paddingVertical: 5,
-  },
-  row: { flexGrow: 0, paddingHorizontal: 10, paddingVertical: 3 },
-  rowLabel: { width: 22, alignItems: 'center', justifyContent: 'center', marginRight: 6 },
-  chip: {
-    paddingHorizontal: 13,
-    paddingVertical: 6,
-    backgroundColor: 'rgba(15,23,42,0.8)',
-    borderRadius: 20,
-    marginRight: 6,
-    borderWidth: 1,
-    borderColor: '#1e293b',
-  },
-  chipLangActive: { backgroundColor: 'rgba(29,78,216,0.25)', borderColor: '#3b82f6' },
-  chipGenreActive: { backgroundColor: 'rgba(109,40,217,0.25)', borderColor: '#8b5cf6' },
-  chipText: { color: '#475569', fontSize: 11, fontWeight: '500' },
-  chipTextActive: { color: '#fff', fontWeight: '700' },
-  chipFocused: {
-    borderWidth: isTV ? 2.5 : 2,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-  },
-  chipTextFocused: { color: '#fff' },
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
 // AdvancedUIScreen — main
 // ─────────────────────────────────────────────────────────────────────────────
 const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
-  const { channels, filteredChannels, setCurrentChannel, currentChannel } =
-    useChannelContext();
+  const { filteredChannels, setCurrentChannel } = useChannelContext();
   const { isLandscape, width, height } = useOrientation();
 
   const STATUS_BAR_HEIGHT = isTV
@@ -663,38 +1502,54 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
         default: 0,
       }) || 0;
 
-  // ── Filters ───────────────────────────────────────────────────────────────
-  const [selectedLanguage, setSelectedLanguage] = useState('All');
-  const [selectedGenre,    setSelectedGenre]    = useState('All');
+  // ── Filters (Country replaces Language) ───────────────────────────────────
+  const [selectedCountry, setSelectedCountry] = useState('All');
+  const [selectedGenre,   setSelectedGenre]   = useState('All');
 
-  const displayChannels = useMemo(() =>
-    filteredChannels.filter(ch => {
-      const lang  = ch.language ?? '';
-      const genre = ch.excelGenre || ch.group || '';
-      return (
-        (selectedLanguage === 'All' || lang  === selectedLanguage) &&
-        (selectedGenre    === 'All' || genre === selectedGenre)
-      );
-    }),
-  [filteredChannels, selectedLanguage, selectedGenre]);
+  const countryChannels = useMemo(
+    () =>
+      selectedCountry === 'All'
+        ? filteredChannels
+        : filteredChannels.filter(ch => getCountry(ch) === selectedCountry),
+    [filteredChannels, selectedCountry],
+  );
+
+  const genreCounts = useMemo(() => {
+    const m: Record<string, number> = { All: countryChannels.length };
+    for (const ch of countryChannels) {
+      const g = getGenre(ch);
+      if (g) m[g] = (m[g] ?? 0) + 1;
+    }
+    return m;
+  }, [countryChannels]);
+
+  const displayChannels = useMemo(
+    () =>
+      selectedGenre === 'All'
+        ? countryChannels
+        : countryChannels.filter(ch => getGenre(ch) === selectedGenre),
+    [countryChannels, selectedGenre],
+  );
+
+  const tvM = useMemo(
+    () => (isTV ? makeTv(Math.max(width, height) / 1920) : null),
+    [width, height],
+  );
+
+  const goSports = useCallback(() => {
+    navigation.navigate(SPORTS_ROUTE as any);
+  }, [navigation]);
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // ▼▼▼  EVERYTHING BELOW (until the grid/home blocks) IS THE ORIGINAL
+  //      PLAYER / NOW PLAYING / FULLSCREEN LOGIC — UNCHANGED  ▼▼▼
+  // ══════════════════════════════════════════════════════════════════════════
 
   // ── Playing state ─────────────────────────────────────────────────────────
   const [playingChannel, setPlayingChannel] = useState<Channel | null>(null);
-
-  // "Now Playing" sub-page (portrait, embedded player at top of the page)
   const [isNowPlayingPage, setIsNowPlayingPage] = useState(false);
-
-  // Manual fullscreen toggle (phone only). Physical rotation to landscape
-  // reaches the same fullscreen UI via `isLandscape` below — the two are
-  // merged into ONE fullscreen experience on purpose (see note at top of
-  // file) so there is only ever one place that needs to show a full-bleed
-  // player, instead of the old "landscape overlay" vs "fullscreen modal"
-  // pair that fought over which player instance was mounted.
   const [manualFullscreen, setManualFullscreen] = useState(false);
 
-  // Cosmetic only — gates the black cover + control fade-in while the native
-  // orientation lock settles. It NEVER gates whether <VideoPlayer> is mounted,
-  // and (as of the fix above) never gates the exit-fullscreen button either.
   const [chromeSettled, setChromeSettled] = useState(true);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -708,40 +1563,13 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     if (settleTimer.current) clearTimeout(settleTimer.current);
   }, []);
 
-  // ── Play/pause (shared between mini view, fullscreen, and TV) ────────────
   const [isPaused, setIsPaused] = useState(false);
   const togglePause = useCallback(() => setIsPaused(p => !p), []);
 
-  // ── TV D-pad focus wiring (fullscreen player chrome — small, fixed set of
-  // controls, unrelated to the channel grid below) ─────────────────────────
   const exitBtnRef = useRef<any>(null);
   const playPauseRef = useRef<any>(null);
   const [exitBtnTag, setExitBtnTag] = useState<number | null>(null);
 
-  // ── TV: first grid card's native tag, so the Genre filter row can hand
-  // focus off to a known target via nextFocusDown. This is intentionally
-  // the ONLY native-tag lookup for the grid — see PERFORMANCE FIX note at
-  // top of file for why a per-card registry was removed. ───────────────────
-  const firstCardRef = useRef<any>(null);
-  const [firstCardTag, setFirstCardTag] = useState<number | undefined>(undefined);
-
-  useEffect(() => {
-    if (!isTV) return;
-    // Re-measure whenever the list changes (e.g. filters reset which item
-    // ends up at index 0).
-    const t = setTimeout(() => {
-      if (firstCardRef.current) {
-        const tag = findNodeHandle(firstCardRef.current);
-        if (tag) setFirstCardTag(tag);
-      }
-    }, 50);
-    return () => clearTimeout(t);
-  }, [displayChannels.length, selectedLanguage, selectedGenre]);
-
-  // True whenever the phone should show the immersive full-bleed player —
-  // whether the user pressed the fullscreen button OR the device is
-  // physically rotated to landscape. TV never uses this path; TV has its
-  // own always-on overlay chrome further below.
   const fullscreenActive = !isTV && !!playingChannel && (manualFullscreen || isLandscape);
 
   const enterFullscreen = useCallback(() => {
@@ -757,11 +1585,8 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     lockToPortrait();
   }, [armSettleDelay]);
 
-  // Reset pause state whenever the channel changes.
   useEffect(() => { setIsPaused(false); }, [playingChannel?.id]);
 
-  // Hide the 3-button nav bar while fullscreen (immersive, swipe-to-reveal);
-  // restore it the rest of the time.
   useEffect(() => {
     if (fullscreenActive) {
       enterImmersive();
@@ -770,13 +1595,8 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     }
   }, [fullscreenActive]);
 
-  // Safety net: make sure the nav bar is restored if this screen unmounts
-  // while still in fullscreen (e.g. user navigates away via some other path).
   useEffect(() => () => exitImmersive(), []);
 
-  // If the phone rotates to landscape organically (no button press) while a
-  // channel is playing, still run the settle delay so controls fade in
-  // smoothly instead of popping — purely cosmetic, player stays mounted.
   useEffect(() => {
     if (fullscreenActive && isLandscape) {
       const t = setTimeout(() => setChromeSettled(true), 80);
@@ -787,34 +1607,19 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     }
   }, [fullscreenActive, isLandscape]);
 
-  // TV: track the exit button's native node handle so the play/pause button
-  // can route D-pad Up straight to it via nextFocusUp.
   useEffect(() => {
     if (exitBtnRef.current) {
       setExitBtnTag(findNodeHandle(exitBtnRef.current));
     }
   }, [fullscreenActive, isTV]);
 
-  // ── Channel selection ──────────────────────────────────────────────────────
-  // Stable reference (deps only on setCurrentChannel) — passed straight down
-  // to <ChannelCard onPress={handleChannelSelect} /> without wrapping, so
-  // React.memo can skip re-rendering cards whose other props haven't
-  // changed. See PERFORMANCE FIX note at top of file.
+  // ── Channel selection (stable reference — passed straight to cards) ───────
   const handleChannelSelect = useCallback((channel: Channel) => {
     setCurrentChannel(channel);
     setPlayingChannel(channel);
     if (!isTV) setIsNowPlayingPage(true);
   }, [setCurrentChannel]);
 
-  // ── Unified back handling ──────────────────────────────────────────────────
-  //   • In fullscreen (phone)     → exit fullscreen, return to Now Playing
-  //   • Playing on TV             → stop playback, return to the channel grid
-  //                                 (TV has no fullscreenActive state of its
-  //                                 own — it's always full-bleed while a
-  //                                 channel is set — so it needs its own
-  //                                 branch here)
-  //   • In Now Playing (portrait) → return to grid (playingChannel kept so
-  //                                 the grid still shows which card is active)
   const handleBack = useCallback(() => {
     if (fullscreenActive) {
       exitFullscreen();
@@ -837,11 +1642,6 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     return () => sub.remove();
   }, [isNowPlayingPage, fullscreenActive, playingChannel, handleBack]);
 
-  // ── Landscape/fullscreen controls auto-hide ───────────────────────────────
-  // NOTE: this only gates the *auto-hiding* chrome (channel-name pill, TV top
-  // bar, and now the center play/pause button in fullscreen/TV). The
-  // exit-fullscreen button is intentionally independent of this — see the
-  // fix note at the top of the file.
   const [showControls, setShowControls] = useState(true);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -858,13 +1658,9 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
 
   useSafeTVEvents(resetControlsHideTimer);
 
-  // ── Dimensions ────────────────────────────────────────────────────────────
-  const cols      = isLandscape || isTV ? LANDSCAPE_COLS : PORTRAIT_COLS;
+  // ── Dimensions (Now Playing page) ─────────────────────────────────────────
   const GRID_PADDING = 12;
   const CARD_GAP     = 10;
-  const cardWidth = Math.floor(
-    (width - GRID_PADDING * 2 - CARD_GAP * (cols - 1)) / cols,
-  );
 
   const recCols       = NOW_PLAYING_REC_COLS;
   const recCardWidth  = Math.floor(
@@ -876,15 +1672,10 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     Math.round(height * 0.5),
   );
 
-  // ── Video key — this is what identifies the player instance to React.
-  // It only changes when the channel itself changes, NEVER when switching
-  // between Now Playing / landscape / fullscreen / TV chrome.
   const baseKey = playingChannel
     ? `${playingChannel.id}-${playingChannel.streamUrl}`
     : 'none';
 
-  // ── Recommended channels (Now Playing page only — NOT shown once
-  // fullscreen/TV playback starts; see fix note at top of file) ─────────────
   const recommendedChannels = useMemo(() => {
     if (!playingChannel) return displayChannels.slice(0, 6);
     return displayChannels
@@ -892,27 +1683,10 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
       .slice(0, 6);
   }, [displayChannels, playingChannel]);
 
-  // ── Grid renderers ─────────────────────────────────────────────────────────
-  const renderCard = useCallback(
-    ({ item, index }: { item: Channel; index: number }) => (
-      <View style={{ marginBottom: CARD_GAP }}>
-        <ChannelCard
-          channel={item}
-          isActive={playingChannel?.id === item.id}
-          cardWidth={cardWidth}
-          onPress={handleChannelSelect}
-          preferredFocus={isTV && index === 0}
-          innerRef={isTV && index === 0 ? firstCardRef : undefined}
-        />
-      </View>
-    ),
-    [cardWidth, playingChannel, handleChannelSelect],
-  );
-
   const renderRecCard = useCallback(
     ({ item }: { item: Channel }) => (
       <View style={{ marginBottom: CARD_GAP }}>
-        <ChannelCard
+        <RecCard
           channel={item}
           isActive={playingChannel?.id === item.id}
           cardWidth={recCardWidth}
@@ -921,20 +1695,6 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
       </View>
     ),
     [recCardWidth, playingChannel, handleChannelSelect],
-  );
-
-  const keyExtractor = useCallback(
-    (item: Channel, index: number) => String(item.id ?? `ch-${index}`),
-    [],
-  );
-
-  const getItemLayout = useCallback(
-    (_: any, index: number) => {
-      const rowH = Math.round(cardWidth * 0.72) + CARD_GAP;
-      const row  = Math.floor(index / cols);
-      return { length: rowH, offset: rowH * row, index };
-    },
-    [cardWidth, cols],
   );
 
   const getRecItemLayout = useCallback(
@@ -948,20 +1708,12 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
 
   const isPortraitPhone = !isTV && !isLandscape;
 
-  // Should the single player be mounted at all right now?
   const showPlayer = !!playingChannel && (isTV || isNowPlayingPage || fullscreenActive);
 
-  // Container style for the ONE player wrapper — this is the only thing that
-  // changes shape between states; the <VideoPlayer> inside never remounts
-  // because of it.
   const playerContainerStyle = useMemo(() => {
     if (isTV || fullscreenActive) {
       return StyleSheet.absoluteFillObject as any;
     }
-    // Embedded "Now Playing" rectangle (portrait phone). `marginTop` clears
-    // the translucent status bar — this is the top-most element on the Now
-    // Playing page, so without it the top sliver of the video was drawn
-    // underneath the status bar.
     return {
       width: '100%',
       height: videoNowPlayingH,
@@ -971,19 +1723,13 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     };
   }, [isTV, fullscreenActive, videoNowPlayingH, STATUS_BAR_HEIGHT]);
 
-  // Should the shared center play/pause button render right now?
-  // Mini "Now Playing" view: always (no auto-hide there).
-  // Fullscreen / TV: only while the auto-hiding chrome is shown.
   const showCenterPlayPause =
     isNowPlayingPage || fullscreenActive || isTV
       ? (fullscreenActive || isTV ? showControls : true)
       : false;
 
   // ════════════════════════════════════════════════════════════════════════
-  // Single render tree — no more early-return branches per orientation/mode.
-  // Chrome (grid / controls / mini-row) is layered conditionally; the player
-  // wrapper below is always in the same JSX position when `showPlayer` is
-  // true.
+  // Single render tree
   // ════════════════════════════════════════════════════════════════════════
   return (
     <View style={styles.root}>
@@ -994,7 +1740,7 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
         hidden={fullscreenActive}
       />
 
-      {/* ── THE single persistent player ─────────────────────────────────── */}
+      {/* ── THE single persistent player (UNCHANGED) ─────────────────────── */}
       {showPlayer && (
         <View
           style={playerContainerStyle}
@@ -1009,7 +1755,6 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             onFullscreenDismiss={exitFullscreen}
           />
 
-          {/* Tap target to reveal controls again (fullscreen / TV only) */}
           {(fullscreenActive || isTV) && (
             <Pressable
               style={[StyleSheet.absoluteFill, { zIndex: showControls ? 1 : 10 }]}
@@ -1017,9 +1762,6 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             />
           )}
 
-          {/* ── Center play/pause — mini view, fullscreen, and TV ─────────
-              Shared across all three contexts via the single `isPaused`
-              state above, which is what's actually passed to VideoPlayer. */}
           {showCenterPlayPause && (
             <Pressable
               ref={playPauseRef}
@@ -1035,7 +1777,6 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             </Pressable>
           )}
 
-          {/* Fullscreen-entry button — only shown embedded in Now Playing */}
           {isNowPlayingPage && !fullscreenActive && !isTV && (
             <Pressable
               style={npStyles.fsToggleBtn}
@@ -1048,19 +1789,10 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             </Pressable>
           )}
 
-          {/* ── Exit-fullscreen button (phone) ────────────────────────────
-              Always rendered while fullscreenActive — independent of the
-              auto-hide controls timer and the rotation-settle cover — so
-              it's never missing or briefly untappable. Only its opacity
-              fades in once chromeSettled confirms the real landscape frame
-              has arrived, so it's never laid out against a stale bounds. */}
           {fullscreenActive && (
             <TouchableOpacity
               ref={exitBtnRef}
-              style={[
-                fsStyles.exitBtn,
-                !chromeSettled && { opacity: 0 },
-              ]}
+              style={[fsStyles.exitBtn, !chromeSettled && { opacity: 0 }]}
               onPress={exitFullscreen}
               accessibilityLabel="Exit fullscreen"
               accessibilityRole="button"
@@ -1070,9 +1802,6 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             </TouchableOpacity>
           )}
 
-          {/* ── Immersive fullscreen chrome (phone) ───────────────────────
-              Channel name only — no "switch channel" list. Fullscreen means
-              just the video, full-bleed, undistracted. */}
           {fullscreenActive && chromeSettled && showControls && (
             <View style={fsStyles.topPill}>
               <Text style={fsStyles.pillChName} numberOfLines={1}>
@@ -1086,10 +1815,6 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             </View>
           )}
 
-          {/* ── TV overlay chrome ──────────────────────────────────────────
-              Name + settings only — no channel grid while a channel is
-              already streaming. Full-bleed playback, same as phone
-              fullscreen above. */}
           {isTV && showControls && (
             <View style={styles.lsOverlay}>
               <View style={[styles.lsTopBar, { paddingTop: STATUS_BAR_HEIGHT + 4 }]}>
@@ -1133,93 +1858,22 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
         </View>
       )}
 
-      {/* ── TV: channel grid ─────────────────────────────────────────────────
-          Shown only when nothing is playing. This reuses the exact same
-          ChannelCard / renderCard / getItemLayout as the phone grid — just
-          with `cols` resolving to LANDSCAPE_COLS (5) for TV instead of
-          PORTRAIT_COLS. Selecting a card sets `playingChannel`, which is all
-          that's needed to switch to full-bleed playback: `showPlayer` and
-          `playerContainerStyle` above already treat `isTV` as always
-          full-bleed, so there is no separate "TV fullscreen" step to wire up
-          — the grid simply disappears (this block stops rendering) and the
-          single persistent player takes over the whole screen.
-
-          Virtualization below is tuned for ~500 items: enough rows are kept
-          mounted around the viewport for D-pad focus to move smoothly, but
-          NOT the entire list — see PERFORMANCE FIX note at top of file for
-          why the earlier "render everything" approach was reverted. */}
-      {isTV && !playingChannel && (
-        <>
-          <View style={[styles.header, { paddingTop: STATUS_BAR_HEIGHT + 16, paddingBottom: 16 }]}>
-            <View style={styles.headerLeft}>
-              <View style={styles.logoIcon}>
-                <Icon name="grid" size={20} color="#fff" />
-              </View>
-              <View>
-                <Text style={[styles.appName, { fontSize: 20 }]}>{APP_CONFIG.APP_NAME}</Text>
-                <Text style={styles.modeLabel}>Advanced Mode</Text>
-              </View>
-            </View>
-            <View style={styles.headerRight}>
-              <View style={styles.countBadge}>
-                <Text style={styles.countNum}>{displayChannels.length}</Text>
-                <Text style={styles.countLabel}>ch</Text>
-              </View>
-              <Pressable
-                style={styles.headerIconBtn}
-                onPress={() => navigation.navigate('Selection')}
-              >
-                <Icon name="cog-outline" size={20} color="#94a3b8" />
-              </Pressable>
-            </View>
-          </View>
-
-          <FilterChips
-            selectedLanguage={selectedLanguage}
-            selectedGenre={selectedGenre}
-            onLanguageChange={setSelectedLanguage}
-            onGenreChange={setSelectedGenre}
-            gridFocusDownTarget={firstCardTag}
-          />
-
-          <FlatList
-            data={displayChannels}
-            renderItem={renderCard}
-            keyExtractor={keyExtractor}
-            numColumns={cols}
-            columnWrapperStyle={{ gap: CARD_GAP }}
-            contentContainerStyle={{
-              paddingHorizontal: GRID_PADDING,
-              paddingTop: 16,
-              paddingBottom: 32,
-            }}
-            showsVerticalScrollIndicator={false}
-            getItemLayout={getItemLayout}
-            // Tuned for ~500 items: a healthy buffer of rows stays mounted
-            // around the viewport (enough for smooth D-pad focus movement +
-            // Android's native auto-scroll-to-focused-child), without
-            // forcing the whole list to render at once.
-            windowSize={10}
-            maxToRenderPerBatch={cols * 4}
-            initialNumToRender={cols * 8}
-            updateCellsBatchingPeriod={50}
-            removeClippedSubviews
-            ListEmptyComponent={
-              <View style={styles.emptyState}>
-                <Icon name="television-off" size={46} color="#1e293b" />
-                <Text style={styles.emptyTitle}>No channels found</Text>
-                <Text style={styles.emptySubtitle}>
-                  {selectedLanguage !== 'All' || selectedGenre !== 'All'
-                    ? 'Try changing Language or Genre filter'
-                    : 'Add channels via Settings'}
-                </Text>
-              </View>
-            }
-          />
-        </>
+      {/* ── NEW: TV home (Figma) ─────────────────────────────────────────── */}
+      {isTV && !playingChannel && tvM && (
+        <TVHome
+          m={tvM}
+          channels={displayChannels}
+          selectedCountry={selectedCountry}
+          selectedGenre={selectedGenre}
+          genreCounts={genreCounts}
+          onCountry={setSelectedCountry}
+          onGenre={setSelectedGenre}
+          onSelect={handleChannelSelect}
+          onSports={goSports}
+        />
       )}
 
-      {/* ── Portrait phone: Now Playing info + Up Next (below the player) ─── */}
+      {/* ── Portrait phone: Now Playing info + Up Next (UNCHANGED) ───────── */}
       {isPortraitPhone && isNowPlayingPage && playingChannel && !fullscreenActive && (
         <>
           <View style={npStyles.infoStrip}>
@@ -1264,75 +1918,26 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
         </>
       )}
 
-      {/* ── Portrait phone: main grid page ─────────────────────────────────── */}
+      {/* ── NEW: Phone home (Figma) ──────────────────────────────────────── */}
       {isPortraitPhone && !isNowPlayingPage && (
-        <>
-          <View style={[styles.header, { paddingTop: STATUS_BAR_HEIGHT + 6 }]}>
-            <View style={styles.headerLeft}>
-              <View style={styles.logoIcon}>
-                <Icon name="grid" size={16} color="#fff" />
-              </View>
-              <View>
-                <Text style={styles.appName}>{APP_CONFIG.APP_NAME}</Text>
-                <Text style={styles.modeLabel}>Advanced Mode</Text>
-              </View>
-            </View>
-            <View style={styles.headerRight}>
-              <View style={styles.countBadge}>
-                <Text style={styles.countNum}>{displayChannels.length}</Text>
-                <Text style={styles.countLabel}>ch</Text>
-              </View>
-              <Pressable
-                style={styles.headerIconBtn}
-                onPress={() => navigation.navigate('Selection')}
-              >
-                <Icon name="cog-outline" size={18} color="#94a3b8" />
-              </Pressable>
-            </View>
-          </View>
-
-          <FilterChips
-            selectedLanguage={selectedLanguage}
-            selectedGenre={selectedGenre}
-            onLanguageChange={setSelectedLanguage}
-            onGenreChange={setSelectedGenre}
-          />
-
-          <FlatList
-            data={displayChannels}
-            renderItem={renderCard}
-            keyExtractor={keyExtractor}
-            numColumns={PORTRAIT_COLS}
-            columnWrapperStyle={{ gap: CARD_GAP }}
-            contentContainerStyle={{
-              paddingHorizontal: GRID_PADDING,
-              paddingTop: 12,
-              paddingBottom: 32,
-            }}
-            showsVerticalScrollIndicator={false}
-            getItemLayout={getItemLayout}
-            windowSize={7}
-            maxToRenderPerBatch={10}
-            initialNumToRender={10}
-            ListEmptyComponent={
-              <View style={styles.emptyState}>
-                <Icon name="television-off" size={46} color="#1e293b" />
-                <Text style={styles.emptyTitle}>No channels found</Text>
-                <Text style={styles.emptySubtitle}>
-                  {selectedLanguage !== 'All' || selectedGenre !== 'All'
-                    ? 'Try changing Language or Genre filter'
-                    : 'Add channels via Settings'}
-                </Text>
-              </View>
-            }
-          />
-        </>
+        <PhoneHome
+          statusH={STATUS_BAR_HEIGHT}
+          width={width}
+          channels={displayChannels}
+          playingId={playingChannel?.id}
+          selectedCountry={selectedCountry}
+          selectedGenre={selectedGenre}
+          onCountry={setSelectedCountry}
+          onGenre={setSelectedGenre}
+          onSelect={handleChannelSelect}
+          onSports={goSports}
+        />
       )}
     </View>
   );
 };
 
-// ─── Now Playing styles ───────────────────────────────────────────────────────
+// ─── Now Playing styles (UNCHANGED) ───────────────────────────────────────────
 const npStyles = StyleSheet.create({
   centerPlayBtn: {
     position: 'absolute',
@@ -1392,21 +1997,10 @@ const npStyles = StyleSheet.create({
   scrollArea: { flex: 1 },
 });
 
-// ─── Root styles ──────────────────────────────────────────────────────────────
+// ─── Root / TV overlay styles (UNCHANGED, trimmed of old home-header styles) ──
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#030712' },
 
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingBottom: 10,
-    backgroundColor: 'rgba(3,7,18,0.98)',
-    borderBottomWidth: 1,
-    borderBottomColor: '#0f172a',
-  },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   logoIcon: {
     backgroundColor: '#1d4ed8',
     padding: 8,
@@ -1416,30 +2010,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.6,
     shadowRadius: 8,
     elevation: 6,
-  },
-  appName:   { fontSize: 15, fontWeight: '900', color: '#f1f5f9', letterSpacing: 0.3 },
-  modeLabel: { fontSize: 9, color: '#334155', fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.8 },
-
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  countBadge: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 3,
-    backgroundColor: 'rgba(29,78,216,0.18)',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderWidth: 1,
-    borderColor: '#1d4ed8',
-  },
-  countNum:   { fontSize: 16, fontWeight: '900', color: '#60a5fa' },
-  countLabel: { fontSize: 9, fontWeight: '700', color: '#3b82f6', textTransform: 'uppercase' },
-  headerIconBtn: {
-    backgroundColor: 'rgba(30,41,59,0.8)',
-    padding: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#334155',
   },
 
   // TV overlay
@@ -1468,13 +2038,13 @@ const styles = StyleSheet.create({
     borderColor: '#334155',
   },
 
-  // Empty state
+  // Empty state (used by new home lists + Up Next)
   emptyState: { alignItems: 'center', paddingVertical: 48, gap: 10 },
-  emptyTitle:    { fontSize: 15, color: '#374151', fontWeight: '700' },
-  emptySubtitle: { fontSize: 12, color: '#1f2937', textAlign: 'center', paddingHorizontal: 20 },
+  emptyTitle:    { fontSize: 15, color: '#64748b', fontWeight: '700' },
+  emptySubtitle: { fontSize: 12, color: '#475569', textAlign: 'center', paddingHorizontal: 20 },
 });
 
-// ─── Fullscreen chrome styles ───────────────────────────────────────────────────
+// ─── Fullscreen chrome styles (UNCHANGED) ─────────────────────────────────────
 const fsStyles = StyleSheet.create({
   exitBtn: {
     position: 'absolute',
@@ -1516,10 +2086,6 @@ const fsStyles = StyleSheet.create({
   },
   hdText: { color: '#93c5fd', fontSize: 7, fontWeight: '900', letterSpacing: 0.5 },
 
-  // Purely cosmetic cover shown for ~250-300ms while the native orientation
-  // lock settles, so the user doesn't see a rotation jump. Sits ON TOP of
-  // the already-mounted, already-playing <VideoPlayer> — it does not gate
-  // the player's existence the way the old `fullscreenReady` flag did.
   settleCover: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#000',
