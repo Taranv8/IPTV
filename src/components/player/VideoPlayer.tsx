@@ -85,6 +85,13 @@
 // proactively calls seekToLiveEdge() the instant the ad break ends, so the
 // transition back to content doesn't have to wait for that error to fire
 // and be recovered from.
+//
+// ── ASPECT RATIO ────────────────────────────────────────────────────────────
+// `aspectMode` prop: 'fit' | 'fill' | 'stretch' | '16:9' | '4:3'.
+// Changing it never remounts <Video> or touches the stream — it only
+// changes layout + resizeMode, so there is no reconnect, and failover /
+// stall / ad logic is untouched. Ads always play in 'fit' so creatives are
+// never cropped or distorted.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
@@ -249,23 +256,145 @@ function formatCountdown(totalSeconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+// ─── Playback requests (from the screen chrome — not from the channel API) ──
+//
+// The home screen owns the settings UI. It sends a request here; this player
+// applies what it can without touching failover, stall recovery, or ads.
+//
+// • serverIndex  — switches to channel.streamUrls[index] (a real source change).
+// • quality      — accepted and ignored. Renditions are not in the backend yet.
+// • audio        — applied only when the manifest actually exposes a matching
+//                  track. A language the stream does not have does not replace
+//                  the current audio.
+// • subtitle     — Off disables text tracks. Any other choice is forwarded to
+//                  the player (missing tracks simply show nothing).
+// • muted        — silences the stream.
+
+export type PlaybackTrackRequest =
+  | { type: 'system' }
+  | { type: 'disabled' }
+  | { type: 'language'; value: string }
+  | { type: 'title'; value: string }
+  | { type: 'index'; value: number };
+
+export interface PlaybackRequest {
+  serverIndex?: number;
+  /** Reserved until the backend sends per-stream renditions. */
+  quality?: string | null;
+  audio?: PlaybackTrackRequest | null;
+  subtitle?: PlaybackTrackRequest | null;
+  muted?: boolean;
+}
+
+type ManifestTrack = { index: number; title?: string; language?: string };
+
+function trackKey(tracks: ManifestTrack[]): string {
+  return tracks.map(t => `${t.index}:${t.language ?? ''}:${t.title ?? ''}`).join('|');
+}
+
+function trackMatches(track: ManifestTrack, req: PlaybackTrackRequest): boolean {
+  if (req.type === 'system' || req.type === 'disabled') return false;
+  if (req.type === 'index') return track.index === req.value;
+  const want = String(req.value).trim().toLowerCase();
+  if (!want) return false;
+  const title = (track.title ?? '').trim().toLowerCase();
+  const language = (track.language ?? '').trim().toLowerCase();
+  return title === want || language === want;
+}
+
+// ─── Aspect ratio ─────────────────────────────────────────────────────────────
+//
+// • fit     — whole picture visible, black bars where needed (default).
+// • fill    — covers the screen, edges cropped, no distortion.
+// • stretch — covers the screen, picture distorted to fit.
+// • 16:9 / 4:3 — picture is drawn in a centred box of that shape and
+//   stretched to it. Fixes channels flagged with the wrong ratio.
+//
+// Changing this never remounts <Video> or touches the stream.
+
+export type AspectMode = 'fit' | 'fill' | 'stretch' | '16:9' | '4:3';
+
+export const ASPECT_MODES: { mode: AspectMode; label: string }[] = [
+  { mode: 'fit',     label: 'Fit' },
+  { mode: 'fill',    label: 'Fill' },
+  { mode: 'stretch', label: 'Stretch' },
+  { mode: '16:9',    label: '16:9' },
+  { mode: '4:3',     label: '4:3' },
+];
+
+export function aspectLabel(mode: AspectMode): string {
+  return ASPECT_MODES.find(a => a.mode === mode)?.label ?? 'Fit';
+}
+
+export function nextAspectMode(mode: AspectMode): AspectMode {
+  const i = ASPECT_MODES.findIndex(a => a.mode === mode);
+  return ASPECT_MODES[(i + 1) % ASPECT_MODES.length].mode;
+}
+
+const FORCED_RATIO: Partial<Record<AspectMode, number>> = {
+  '16:9': 16 / 9,
+  '4:3':  4 / 3,
+};
+
+type ResizeModeProp = NonNullable<React.ComponentProps<typeof Video>['resizeMode']>;
+
+function resizeModeFor(mode: AspectMode): ResizeModeProp {
+  switch (mode) {
+    case 'fill':    return 'cover' as ResizeModeProp;
+    case 'stretch':
+    case '16:9':
+    case '4:3':     return 'stretch' as ResizeModeProp;
+    default:        return 'contain' as ResizeModeProp;
+  }
+}
+
 // ─── Props ────────────────────────────────────────────────────────────────────
 
 interface Props {
   channel: Channel;
   fullscreen?: boolean;
-  paused?: boolean; 
+  paused?: boolean;
   onFullscreenDismiss?: () => void;
+  /** Settings sent from the screen that owns the player chrome. */
+  playback?: PlaybackRequest;
+  /** Picture shape. Changing it does not reconnect the stream. */
+  aspectMode?: AspectMode;
 }
 
 // ─── Inner player ─────────────────────────────────────────────────────────────
 
-const VideoPlayerInner: React.FC<Props> = ({ channel, fullscreen = false, paused = false, onFullscreenDismiss }) => {
+const VideoPlayerInner: React.FC<Props> = ({
+  channel,
+  fullscreen = false,
+  paused = false,
+  onFullscreenDismiss,
+  playback,
+  aspectMode = 'fit',
+}) => {
 
   const [stream,           setStream]           = useState<ResolvedStream | null>(null);
   const [spinner,          setSpinner]          = useState<SpinnerStatus>(RESOLVING);
   const [containerReady,   setContainerReady]   = useState(false);
   const [streamRestartKey, setStreamRestartKey] = useState(0);
+
+  // Container size — needed to draw a forced 16:9 / 4:3 box.
+  const [box, setBox] = useState({ w: 0, h: 0 });
+
+  // Short "Aspect · 4:3" toast when the mode changes (not on first mount).
+  const [aspectToast, setAspectToast] = useState<string | null>(null);
+  const firstAspectRef      = useRef(true);
+  const aspectToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (firstAspectRef.current) { firstAspectRef.current = false; return; }
+    setAspectToast(aspectLabel(aspectMode));
+    if (aspectToastTimerRef.current) clearTimeout(aspectToastTimerRef.current);
+    aspectToastTimerRef.current = setTimeout(() => setAspectToast(null), 1500);
+  }, [aspectMode]);
+
+  useEffect(() => () => {
+    if (aspectToastTimerRef.current) clearTimeout(aspectToastTimerRef.current);
+  }, []);
 
   // 'content' = playing a channel normally (all existing failover logic
   // applies). 'ad' = IMA is currently rendering an ad break on top of / in
@@ -276,6 +405,13 @@ const VideoPlayerInner: React.FC<Props> = ({ channel, fullscreen = false, paused
   // Set right before a fresh <Video> mount when the settle check (below)
   // decides an ad should play. Cleared once IMA signals the ad break ended.
   const [adTagUrl, setAdTagUrl] = useState<string | undefined>(undefined);
+
+  // Manifest tracks. Empty until the stream reports them — the backend does
+  // not send audio languages or renditions, so the UI must not invent them.
+  const [audioTracks, setAudioTracks] = useState<ManifestTrack[]>([]);
+  const [textTracks, setTextTracks] = useState<ManifestTrack[]>([]);
+  const audioKeyRef = useRef('');
+  const textKeyRef = useRef('');
 
   const videoRef      = useRef<any>(null);
   const cancelledRef  = useRef(false);
@@ -307,6 +443,14 @@ const VideoPlayerInner: React.FC<Props> = ({ channel, fullscreen = false, paused
   // recognize it's been superseded and bail out instead of clobbering newer
   // state.
   const loadGenRef      = useRef(0);
+
+  // Server index the UI has asked for, and the index this player has already
+  // applied. Channel load always starts at source 0; a later request switches
+  // source without going through the error/failover path.
+  const requestedServerRef = useRef(0);
+  requestedServerRef.current = playback?.serverIndex ?? 0;
+  const appliedServerRef = useRef(0);
+  const applyServerRef = useRef<(index: number) => void>(() => {});
 
   // Stable refs
   const streamRef     = useRef<ResolvedStream | null>(null);
@@ -586,6 +730,50 @@ const VideoPlayerInner: React.FC<Props> = ({ channel, fullscreen = false, paused
 
   useEffect(() => { loadChannelRef.current = loadChannel; }, [loadChannel]);
 
+  // ── Manual server change (UI request — not an error failover) ────────────
+  //
+  // Uses the same resolver as the initial load so DRM and headers stay
+  // intact. Does not arm a new ad, and does not walk the stall/retry path.
+  // Bumps loadGen so an in-flight channel resolve cannot overwrite the pick.
+
+  const applyServer = useCallback((index: number) => {
+    const urls = channelRef.current.streamUrls ?? [];
+    if (urls.length === 0 || cancelledRef.current) return;
+
+    const safe = Math.max(0, Math.min(index, urls.length - 1));
+    const entry = urls[safe];
+    const myGen = ++loadGenRef.current;
+
+    clearSettleTimer();
+    setAdTagUrl(undefined);
+    hasLoadedOnce.current = false;
+    hardRestartCountRef.current = 0;
+    triedInCycleRef.current = 0;
+    currentEntryRef.current = entry;
+
+    const sorted = sortedUrlsRef.current.length ? sortedUrlsRef.current : urls;
+    const sortedIdx = sorted.findIndex(e => e?.url === entry.url);
+    const cursor = sortedIdx >= 0 ? sortedIdx : safe;
+    sourceIndexRef.current = (cursor + 1) % Math.max(sorted.length, 1);
+
+    clearAllTimers();
+    setSpinner(LOADING);
+
+    console.log(`[VideoPlayer] 🖧 Server request → ${safe + 1}/${urls.length}: ${entry.url}`);
+
+    StreamResolver.resolve(entry).then(resolved => {
+      if (cancelledRef.current || loadGenRef.current !== myGen) return;
+      setStream({ ...resolved });
+      setStreamRestartKey(k => k + 1);
+    }).catch((e: any) => {
+      if (cancelledRef.current || loadGenRef.current !== myGen) return;
+      console.error('[VideoPlayer] Server switch resolve error:', e?.message ?? e);
+      reconnectRef.current(true);
+    });
+  }, [clearAllTimers, clearSettleTimer]);
+
+  useEffect(() => { applyServerRef.current = applyServer; }, [applyServer]);
+
   // ── Post-switch ad check (the only place an ad can ever be triggered) ────
   //
   // Fires once, AdService.channelSettleDelayMs after content from a genuine
@@ -733,6 +921,11 @@ const VideoPlayerInner: React.FC<Props> = ({ channel, fullscreen = false, paused
     // content is actually ready).
     setAdTagUrl(undefined);
     pendingSettleCheckRef.current = true;
+    appliedServerRef.current = 0;
+    audioKeyRef.current = '';
+    textKeyRef.current = '';
+    setAudioTracks([]);
+    setTextTracks([]);
 
     loadChannelRef.current();
 
@@ -744,6 +937,15 @@ const VideoPlayerInner: React.FC<Props> = ({ channel, fullscreen = false, paused
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel.id]);
+
+  // Apply a server pick that is not the source the channel load already
+  // started. Same index is a no-op, so opening a channel never double-loads.
+  useEffect(() => {
+    const idx = requestedServerRef.current;
+    if (appliedServerRef.current === idx) return;
+    appliedServerRef.current = idx;
+    applyServerRef.current(idx);
+  }, [playback?.serverIndex]);
 
   // ── ExoPlayer callbacks ───────────────────────────────────────────────────
 
@@ -924,6 +1126,21 @@ const VideoPlayerInner: React.FC<Props> = ({ channel, fullscreen = false, paused
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stream?.url, streamRestartKey]);
 
+  // ── Aspect ratio layout ───────────────────────────────────────────────────
+
+  // Ads always play in Fit so creatives are never cropped or distorted.
+  const effectiveAspect: AspectMode = mode === 'ad' ? 'fit' : aspectMode;
+
+  const videoBoxStyle = useMemo(() => {
+    const ratio = FORCED_RATIO[effectiveAspect];
+    if (!ratio || box.w === 0 || box.h === 0) return styles.video;
+    // Largest box of that ratio that fits the container, centred by the wrapper.
+    let w = box.w;
+    let h = box.w / ratio;
+    if (h > box.h) { h = box.h; w = box.h * ratio; }
+    return { width: Math.round(w), height: Math.round(h) };
+  }, [effectiveAspect, box.w, box.h]);
+
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
@@ -931,8 +1148,9 @@ const VideoPlayerInner: React.FC<Props> = ({ channel, fullscreen = false, paused
       style={styles.container}
       onLayout={(e) => {
         const { width, height } = e.nativeEvent.layout;
-        if (width > 0 && height > 0 && !containerReady) {
-          setContainerReady(true);
+        if (width > 0 && height > 0) {
+          if (!containerReady) setContainerReady(true);
+          setBox(b => (b.w === width && b.h === height ? b : { w: width, h: height }));
         }
       }}
     >
@@ -943,8 +1161,8 @@ const VideoPlayerInner: React.FC<Props> = ({ channel, fullscreen = false, paused
   ref={videoRef}
   source={videoSource}
   onReceiveAdEvent={handleAdEvent}
-  style={styles.video}
-  resizeMode="contain"
+  style={videoBoxStyle}
+  resizeMode={resizeModeFor(effectiveAspect)}
   bufferConfig={BUFFER_CONFIG}
   paused={!appActive || paused}  
   repeat={false}
@@ -973,6 +1191,14 @@ const VideoPlayerInner: React.FC<Props> = ({ channel, fullscreen = false, paused
           <Text style={styles.adBadgeText}>
             {adRemaining > 0 ? `Ad · ${formatCountdown(adRemaining)}` : 'Ad'}
           </Text>
+        </View>
+      )}
+
+      {aspectToast && !spinner.visible && (
+        <View style={styles.aspectToast} pointerEvents="none">
+          <View style={styles.aspectToastPill}>
+            <Text style={styles.aspectToastText}>{`Aspect · ${aspectToast}`}</Text>
+          </View>
         </View>
       )}
 
@@ -1005,7 +1231,14 @@ const VideoPlayerInner: React.FC<Props> = ({ channel, fullscreen = false, paused
 
 // ─── Public export ────────────────────────────────────────────────────────────
 
-const VideoPlayer: React.FC<Props> = ({ channel, fullscreen, paused, onFullscreenDismiss }) => {
+const VideoPlayer: React.FC<Props> = ({
+  channel,
+  fullscreen,
+  paused,
+  onFullscreenDismiss,
+  playback,
+  aspectMode,
+}) => {
   const [boundaryKey, setBoundaryKey] = useState(0);
   return (
     <VideoErrorBoundary
@@ -1018,6 +1251,8 @@ const VideoPlayer: React.FC<Props> = ({ channel, fullscreen, paused, onFullscree
         fullscreen={fullscreen}
         paused={paused}
         onFullscreenDismiss={onFullscreenDismiss}
+        playback={playback}
+        aspectMode={aspectMode}
       />
     </VideoErrorBoundary>
   );
@@ -1027,8 +1262,10 @@ const VideoPlayer: React.FC<Props> = ({ channel, fullscreen, paused, onFullscree
 
 const styles = StyleSheet.create({
   container:    { flex: 1, backgroundColor: '#000' },
-  videoWrapper: { flex: 1 },
-  video:        { flex: 1 },
+  // Centres the forced 16:9 / 4:3 box; overflow hidden is needed for 'fill'.
+  videoWrapper: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  // alignSelf stretch keeps full width now that the wrapper centres children.
+  video:        { flex: 1, alignSelf: 'stretch' },
   overlay: {
     ...StyleSheet.absoluteFillObject,
     justifyContent: 'center',
@@ -1058,6 +1295,20 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   adBadgeText: { color: '#fff', fontSize: 12, fontWeight: '600', letterSpacing: 0.5 },
+  aspectToast: {
+    position: 'absolute',
+    top: 16,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  aspectToastPill: {
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  aspectToastText: { color: '#fff', fontSize: 13, fontWeight: '600', letterSpacing: 0.4 },
 });
 
 export default VideoPlayer;

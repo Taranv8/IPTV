@@ -13,11 +13,20 @@
 // • Language list is replaced with a Country list.
 // • "Choose" is removed everywhere. "Sports" → SimpleUI screen (see SPORTS_ROUTE).
 //
-// ── WHAT IS UNTOUCHED ────────────────────────────────────────────────────────
-// Everything after a channel is pressed: the single persistent <VideoPlayer>,
-// fullscreen / immersive logic, center play-pause, exit button, TV overlay
-// chrome, the phone "Now Playing" page and its "Up Next" list (it keeps the
-// previous card look via <RecCard>), back handling, auto-hide timers.
+// ── PLAYER CHROME (home / channel list are not part of this) ────────────────
+// TV and phone player overlays follow the Figma channel-player and playback
+// settings frames. The phone player skips the top back / title / cast row.
+// "More channels" reuses the channel-list card size (6 cards). Playback
+// settings are visual for now. The <VideoPlayer> instance, fullscreen lock,
+// and pause prop are unchanged.
+//
+// ── ASPECT RATIO ─────────────────────────────────────────────────────────────
+// • TV: "Aspect" shortcut in the player controls (cycles Fit → Fill →
+//   Stretch → 16:9 → 4:3) + an "Aspect ratio" chip row in Playback settings.
+// • Phone: aspect button next to exit-fullscreen + the same chip row in
+//   Playback settings.
+// • Passed to <VideoPlayer aspectMode>. Changing it never reconnects the
+//   stream; the choice is kept across channel changes.
 //
 // ── PERFORMANCE NOTES ────────────────────────────────────────────────────────
 // • No gradients / blur / big shadows / per-card Animated. Focus = a 3px ring
@@ -55,7 +64,12 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../types/navigation';
 import { useChannelContext } from '../../context/ChannelContext';
 import { APP_CONFIG } from '../../constants/config';
-import VideoPlayer from '../../components/player/VideoPlayer';
+import VideoPlayer, {
+  AspectMode,
+  ASPECT_MODES,
+  aspectLabel,
+  nextAspectMode,
+} from '../../components/player/VideoPlayer';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useOrientation } from '../../hooks/useOrientation';
 import { Channel } from '../../types/channel';
@@ -86,7 +100,6 @@ const isTV = Platform.isTV;
 // ⚠ Change this if your SimpleUIScreen is registered under another route name.
 const SPORTS_ROUTE = 'SimpleUI';
 
-const NOW_PLAYING_REC_COLS = isTV ? 4 : 3;
 const VIDEO_ASPECT_RATIO = 16 / 9;
 
 // Figma colour tokens
@@ -1488,6 +1501,786 @@ const sectionHeaderStyles = StyleSheet.create({
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Player chrome — Figma channel player + playback settings.
+// Home and the channel grid do not use any of this.
+// ─────────────────────────────────────────────────────────────────────────────
+const PLAYBACK_SERVERS = [
+  { name: 'Server 01', detail: 'Primary · Recommended' },
+  { name: 'Server 02', detail: 'Backup stream' },
+  { name: 'Server 03', detail: 'Alternate stream' },
+];
+const PLAYBACK_AUDIO = ['English', 'Español', 'Français'];
+const PLAYBACK_SUBS = ['Off', 'English', 'Español'];
+const PLAYBACK_QUALITY = ['Auto (1080p)', '1080p', '720p', '480p'];
+
+function Focusable({
+  style,
+  onPress,
+  label,
+  preferred,
+  children,
+}: {
+  style: any;
+  onPress?: () => void;
+  label: string;
+  preferred?: boolean;
+  children: React.ReactNode;
+}) {
+  const { focused, onFocus, onBlur } = useFocus();
+  return (
+    <Pressable
+      focusable
+      hasTVPreferredFocus={!!preferred}
+      onPress={onPress}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={[style, focused && { borderColor: '#FFFFFF' }]}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+const makeTvPlayer = (S: number) => {
+  const p = (n: number) => Math.round(n * S);
+  const edge = { borderWidth: 2, borderColor: 'transparent' as const };
+  const st = StyleSheet.create({
+    overlay: { ...StyleSheet.absoluteFillObject, zIndex: 6 },
+    scrimTop: {
+      position: 'absolute', top: 0, left: 0, right: 0, height: '34%',
+      backgroundColor: 'rgba(5,10,16,0.62)',
+    },
+    scrimBottom: {
+      position: 'absolute', bottom: 0, left: 0, right: 0, height: '48%',
+      backgroundColor: 'rgba(5,10,16,0.78)',
+    },
+    dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(5,10,16,0.48)' },
+    topBar: {
+      position: 'absolute',
+      top: p(64),
+      left: p(96),
+      right: p(96),
+      height: p(61),
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    identity: { flexDirection: 'row', alignItems: 'center', gap: p(20), flexShrink: 1 },
+    backBtn: {
+      width: p(60), height: p(60), borderRadius: p(32),
+      backgroundColor: '#172432', alignItems: 'center', justifyContent: 'center',
+      ...edge,
+    },
+    chName: { fontSize: p(30), lineHeight: p(36), fontWeight: '600', color: '#F5F7FB' },
+    chMeta: { marginTop: p(6), fontSize: p(16), lineHeight: p(19), fontWeight: '500', color: '#B8C6D5' },
+    statusRow: { flexDirection: 'row', alignItems: 'center', gap: p(24) },
+    hdPill: {
+      backgroundColor: '#172432', borderRadius: p(8),
+      paddingHorizontal: p(10), paddingVertical: p(10),
+    },
+    hdPillText: { fontSize: p(18), lineHeight: p(22), fontWeight: '600', color: '#F5F7FB' },
+    clock: { fontSize: p(26), lineHeight: p(31), fontWeight: '500', color: '#F5F7FB' },
+    info: { alignItems: 'flex-start', gap: p(14) },
+    liveBadge: {
+      backgroundColor: '#3B1C28', borderRadius: p(8),
+      paddingHorizontal: p(10), paddingVertical: p(10),
+    },
+    liveBadgeText: { fontSize: p(18), lineHeight: p(22), fontWeight: '700', color: '#FF8E9E' },
+    liveLine: { fontSize: p(20), lineHeight: p(24), fontWeight: '600', color: C.lime },
+    progTitle: { fontSize: p(64), lineHeight: p(77), fontWeight: '700', color: '#F5F7FB', maxWidth: p(1200) },
+    progTitleSm: { fontSize: p(60), lineHeight: p(73), fontWeight: '700', color: '#F5F7FB', maxWidth: p(1000) },
+    controls: {
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    },
+    transport: { flexDirection: 'row', alignItems: 'center', gap: p(20) },
+    iconBtn: {
+      width: p(64), height: p(64), borderRadius: p(18),
+      backgroundColor: '#172432', alignItems: 'center', justifyContent: 'center',
+      ...edge,
+    },
+    pauseBtn: {
+      width: p(68), height: p(68), borderRadius: p(18),
+      backgroundColor: C.lime, borderWidth: 2, borderColor: '#F5F7FB',
+      alignItems: 'center', justifyContent: 'center',
+    },
+    liveEdge: { marginLeft: p(4), fontSize: p(20), lineHeight: p(24), fontWeight: '500', color: C.lime },
+    shortcuts: { flexDirection: 'row', alignItems: 'center', gap: p(16) },
+    shortcut: {
+      height: p(63), borderRadius: p(14), backgroundColor: '#172432',
+      paddingHorizontal: p(18), flexDirection: 'row', alignItems: 'center', gap: p(12),
+      ...edge,
+    },
+    shortcutText: { fontSize: p(22), lineHeight: p(27), fontWeight: '500', color: '#F5F7FB' },
+    panel: {
+      position: 'absolute', top: 0, right: 0, bottom: 0, width: p(672),
+      backgroundColor: '#111B27', borderLeftWidth: 1, borderLeftColor: '#304052',
+      zIndex: 4,
+    },
+    panelBody: { padding: p(48), gap: p(24) },
+    panelHead: {
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    },
+    panelTitle: { fontSize: p(32), lineHeight: p(39), fontWeight: '700', color: '#F5F7FB' },
+    closeBtn: {
+      width: p(44), height: p(44), borderRadius: p(22),
+      backgroundColor: '#1C2A39', alignItems: 'center', justifyContent: 'center',
+      ...edge,
+    },
+    closeMark: { fontSize: p(28), lineHeight: p(34), color: '#F5F7FB', fontWeight: '400' },
+    nowName: { fontSize: p(22), lineHeight: p(27), fontWeight: '500', color: '#F5F7FB' },
+    nowMeta: { marginTop: p(6), fontSize: p(17), lineHeight: p(21), fontWeight: '400', color: '#ABBCCD' },
+    secHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: p(10) },
+    secTitle: { fontSize: p(24), lineHeight: p(29), fontWeight: '600', color: '#F5F7FB' },
+    secCount: { fontSize: p(17), lineHeight: p(21), fontWeight: '400', color: '#ABBCCD' },
+    serverList: { gap: p(10) },
+    serverOn: {
+      flexDirection: 'row', alignItems: 'center', gap: p(16),
+      backgroundColor: '#243325', borderRadius: p(12), borderWidth: 2, borderColor: C.lime,
+      padding: p(14),
+    },
+    serverOff: {
+      flexDirection: 'row', alignItems: 'center', gap: p(16),
+      backgroundColor: '#1C2A39', borderRadius: p(12), borderWidth: 2, borderColor: 'transparent',
+      padding: p(14),
+    },
+    radioOn: {
+      width: p(22), height: p(22), borderRadius: p(11), backgroundColor: C.lime,
+    },
+    radioOff: {
+      width: p(22), height: p(22), borderRadius: p(11),
+      borderWidth: 1.5, borderColor: '#6B7F94',
+    },
+    serverName: { fontSize: p(21), lineHeight: p(25), fontWeight: '600', color: '#F5F7FB' },
+    serverNameOn: { color: C.lime },
+    serverDetail: { marginTop: p(4), fontSize: p(16), lineHeight: p(19), fontWeight: '400', color: '#ABBCCD' },
+    activeTag: { fontSize: p(14), lineHeight: p(17), fontWeight: '600', color: C.lime },
+    chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: p(10), marginTop: p(12) },
+    chipOn: {
+      backgroundColor: C.lime, borderRadius: p(10), borderWidth: 2, borderColor: C.lime,
+      paddingHorizontal: p(14), paddingVertical: p(14),
+    },
+    chipOff: {
+      backgroundColor: '#1C2A39', borderRadius: p(10), borderWidth: 2, borderColor: 'transparent',
+      paddingHorizontal: p(14), paddingVertical: p(14),
+    },
+    chipTextOn: { fontSize: p(19), lineHeight: p(23), fontWeight: '600', color: '#10190C' },
+    chipTextOff: { fontSize: p(19), lineHeight: p(23), fontWeight: '500', color: '#ABBCCD' },
+    qualityRow: {
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+      backgroundColor: '#1C2A39', borderRadius: p(12), padding: p(16),
+      borderWidth: 2, borderColor: 'transparent',
+    },
+    qualityLabel: { fontSize: p(21), lineHeight: p(25), fontWeight: '500', color: '#F5F7FB' },
+    qualityValue: { fontSize: p(20), lineHeight: p(24), fontWeight: '500', color: C.lime },
+    doneBtn: {
+      height: p(61), borderRadius: p(12), backgroundColor: C.lime,
+      alignItems: 'center', justifyContent: 'center',
+      borderWidth: 2, borderColor: C.lime,
+    },
+    doneText: { fontSize: p(22), lineHeight: p(27), fontWeight: '600', color: '#10190C' },
+    hint: { textAlign: 'center', fontSize: p(16), lineHeight: p(19), fontWeight: '400', color: '#ABBCCD' },
+  });
+  return { p, st };
+};
+type TvPlayerM = ReturnType<typeof makeTvPlayer>;
+
+const TvPlayerChrome = React.memo(function TvPlayerChrome({
+  m, channel, paused, muted, settingsOpen, serverIdx, audioLang, subsLang, qualityLabel,
+  aspectMode,
+  onBack, onTogglePause, onMute, onOpenSettings, onCloseSettings, onServer, onAudio, onSubs, onQuality,
+  onAspect, onCycleAspect,
+}: {
+  m: TvPlayerM;
+  channel: Channel;
+  paused: boolean;
+  muted: boolean;
+  settingsOpen: boolean;
+  serverIdx: number;
+  audioLang: string;
+  subsLang: string;
+  qualityLabel: string;
+  aspectMode: AspectMode;
+  onBack: () => void;
+  onTogglePause: () => void;
+  onMute: () => void;
+  onOpenSettings: () => void;
+  onCloseSettings: () => void;
+  onServer: (i: number) => void;
+  onAudio: (v: string) => void;
+  onSubs: (v: string) => void;
+  onQuality: () => void;
+  onAspect: (m: AspectMode) => void;
+  onCycleAspect: () => void;
+}) {
+  const { p, st } = m;
+  const meta = `CHANNEL ${chNum(channel) || '—'} · ${(getGenre(channel) || 'LIVE').toUpperCase()}`;
+  return (
+    <View style={st.overlay} pointerEvents="box-none">
+      <View pointerEvents="none" style={st.scrimTop} />
+      <View pointerEvents="none" style={st.scrimBottom} />
+      {settingsOpen && <View pointerEvents="none" style={st.dim} />}
+
+      <View style={st.topBar}>
+        <View style={st.identity}>
+          <Focusable style={st.backBtn} onPress={onBack} label="Back to channels">
+            <Icon name="chevron-left" size={p(28)} color="#F5F7FB" />
+          </Focusable>
+          <View style={{ flexShrink: 1 }}>
+            <Text style={st.chName} numberOfLines={1}>{channel.name}</Text>
+            <Text style={st.chMeta} numberOfLines={1}>{meta}</Text>
+          </View>
+        </View>
+        {!settingsOpen && (
+          <View style={st.statusRow}>
+            <View style={st.hdPill}>
+              <Text style={st.hdPillText}>{channel.isHD ? 'HD  1080p' : 'SD'}</Text>
+            </View>
+            <Clock style={st.clock} />
+          </View>
+        )}
+      </View>
+
+      <View
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          left: p(96),
+          right: settingsOpen ? p(700) : p(96),
+          bottom: settingsOpen ? p(187) : p(68),
+        }}
+      >
+        <View style={[st.info, !settingsOpen && { marginBottom: p(157) }]}>
+          {settingsOpen ? (
+            <Text style={st.liveLine}>{`●  LIVE  ·  CHANNEL ${chNum(channel) || '—'}`}</Text>
+          ) : (
+            <View style={st.liveBadge}>
+              <Text style={st.liveBadgeText}>● LIVE</Text>
+            </View>
+          )}
+          <Text style={settingsOpen ? st.progTitleSm : st.progTitle} numberOfLines={1}>
+            {channel.name}
+          </Text>
+        </View>
+
+        {!settingsOpen && (
+          <View style={st.controls}>
+            <View style={st.transport}>
+              <Focusable style={st.iconBtn} onPress={() => {}} label="Rewind">
+                <Icon name="rewind" size={p(28)} color="#F5F7FB" />
+              </Focusable>
+              <Focusable
+                style={st.pauseBtn}
+                onPress={onTogglePause}
+                label={paused ? 'Play' : 'Pause'}
+                preferred
+              >
+                <Icon name={paused ? 'play' : 'pause'} size={p(28)} color="#10190C" />
+              </Focusable>
+              <Focusable style={st.iconBtn} onPress={onMute} label={muted ? 'Unmute' : 'Mute'}>
+                <Icon name={muted ? 'volume-off' : 'volume-high'} size={p(28)} color="#F5F7FB" />
+              </Focusable>
+              <Text style={st.liveEdge}>● At live edge</Text>
+            </View>
+            <View style={st.shortcuts}>
+              <Focusable style={st.shortcut} onPress={onOpenSettings} label={PLAYBACK_SERVERS[serverIdx].name}>
+                <Icon name="server" size={p(26)} color="#F5F7FB" />
+                <Text style={st.shortcutText}>{PLAYBACK_SERVERS[serverIdx].name}</Text>
+              </Focusable>
+              <Focusable style={st.shortcut} onPress={onOpenSettings} label={audioLang}>
+                <Icon name="translate" size={p(26)} color="#F5F7FB" />
+                <Text style={st.shortcutText}>{audioLang}</Text>
+              </Focusable>
+              <Focusable
+                style={st.shortcut}
+                onPress={onCycleAspect}
+                label={`Aspect ratio ${aspectLabel(aspectMode)}`}
+              >
+                <Icon name="aspect-ratio" size={p(26)} color="#F5F7FB" />
+                <Text style={st.shortcutText}>{aspectLabel(aspectMode)}</Text>
+              </Focusable>
+              <Focusable style={st.shortcut} onPress={onOpenSettings} label="Settings">
+                <Icon name="cog-outline" size={p(26)} color="#F5F7FB" />
+                <Text style={st.shortcutText}>Settings</Text>
+              </Focusable>
+            </View>
+          </View>
+        )}
+      </View>
+
+      {settingsOpen && (
+        <View style={st.panel}>
+          <ScrollView contentContainerStyle={st.panelBody} showsVerticalScrollIndicator={false}>
+            <View style={st.panelHead}>
+              <Text style={st.panelTitle}>Playback settings</Text>
+              <Focusable style={st.closeBtn} onPress={onCloseSettings} label="Close settings" preferred>
+                <Text style={st.closeMark}>×</Text>
+              </Focusable>
+            </View>
+
+            <View>
+              <Text style={st.nowName} numberOfLines={1}>{channel.name}</Text>
+              <Text style={st.nowMeta} numberOfLines={1}>
+                {`${channel.isHD ? 'HD 1080p' : 'SD'}  ·  Audio: ${audioLang}  ·  Subtitles: ${subsLang}`}
+              </Text>
+            </View>
+
+            <View>
+              <View style={st.secHead}>
+                <Text style={st.secTitle}>Streaming server</Text>
+                <Text style={st.secCount}>{`${PLAYBACK_SERVERS.length} available`}</Text>
+              </View>
+              <View style={st.serverList}>
+                {PLAYBACK_SERVERS.map((srv, i) => {
+                  const on = i === serverIdx;
+                  return (
+                    <Focusable
+                      key={srv.name}
+                      style={on ? st.serverOn : st.serverOff}
+                      onPress={() => onServer(i)}
+                      label={srv.name}
+                    >
+                      <View style={on ? st.radioOn : st.radioOff} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={[st.serverName, on && st.serverNameOn]}>{srv.name}</Text>
+                        <Text style={st.serverDetail}>{srv.detail}</Text>
+                      </View>
+                      {on && <Text style={st.activeTag}>ACTIVE</Text>}
+                    </Focusable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View>
+              <Text style={st.secTitle}>Audio language</Text>
+              <View style={st.chipRow}>
+                {PLAYBACK_AUDIO.map(lang => {
+                  const on = lang === audioLang;
+                  return (
+                    <Focusable key={lang} style={on ? st.chipOn : st.chipOff} onPress={() => onAudio(lang)} label={lang}>
+                      <Text style={on ? st.chipTextOn : st.chipTextOff}>{lang}</Text>
+                    </Focusable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View>
+              <Text style={st.secTitle}>Subtitles</Text>
+              <View style={st.chipRow}>
+                {PLAYBACK_SUBS.map(lang => {
+                  const on = lang === subsLang;
+                  return (
+                    <Focusable key={lang} style={on ? st.chipOn : st.chipOff} onPress={() => onSubs(lang)} label={`Subtitles ${lang}`}>
+                      <Text style={on ? st.chipTextOn : st.chipTextOff}>{lang}</Text>
+                    </Focusable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View>
+              <Text style={st.secTitle}>Aspect ratio</Text>
+              <View style={st.chipRow}>
+                {ASPECT_MODES.map(a => {
+                  const on = a.mode === aspectMode;
+                  return (
+                    <Focusable
+                      key={a.mode}
+                      style={on ? st.chipOn : st.chipOff}
+                      onPress={() => onAspect(a.mode)}
+                      label={`Aspect ratio ${a.label}`}
+                    >
+                      <Text style={on ? st.chipTextOn : st.chipTextOff}>{a.label}</Text>
+                    </Focusable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <Focusable style={st.qualityRow} onPress={onQuality} label="Video quality">
+              <Text style={st.qualityLabel}>Video quality</Text>
+              <Text style={st.qualityValue}>{`${qualityLabel}  ›`}</Text>
+            </Focusable>
+
+            <Focusable style={st.doneBtn} onPress={onCloseSettings} label="Done">
+              <Text style={st.doneText}>Done</Text>
+            </Focusable>
+            <Text style={st.hint}>↑ ↓ Navigate     OK Select     Back Close</Text>
+          </ScrollView>
+        </View>
+      )}
+    </View>
+  );
+});
+
+const PhoneVideoChrome = React.memo(function PhoneVideoChrome({
+  channel, paused, muted, ccOn, onTogglePause, onToggleMute, onToggleCc, onFullscreen,
+}: {
+  channel: Channel;
+  paused: boolean;
+  muted: boolean;
+  ccOn: boolean;
+  onTogglePause: () => void;
+  onToggleMute: () => void;
+  onToggleCc: () => void;
+  onFullscreen: () => void;
+}) {
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      <View pointerEvents="none" style={pp.scrimTop} />
+      <View pointerEvents="none" style={pp.scrimBottom} />
+      <View style={pp.liveBadge}>
+        <Text style={pp.liveText}>● LIVE</Text>
+      </View>
+      <Text style={pp.hdText}>{channel.isHD ? 'HD · 1080p' : 'SD'}</Text>
+      <View style={pp.transport} pointerEvents="box-none">
+        <View style={pp.roundBtn}>
+          <Icon name="rewind" size={22} color="#F5F7FB" />
+        </View>
+        <Pressable
+          style={pp.pauseBtn}
+          onPress={onTogglePause}
+          accessibilityRole="button"
+          accessibilityLabel={paused ? 'Play' : 'Pause'}
+        >
+          <Icon name={paused ? 'play' : 'pause'} size={27} color="#10190C" />
+        </Pressable>
+        <View style={pp.roundBtn}>
+          <Icon name="fast-forward" size={22} color="#F5F7FB" />
+        </View>
+      </View>
+      <View style={pp.videoBar}>
+        <Pressable onPress={onToggleMute} hitSlop={8} accessibilityRole="button" accessibilityLabel={muted ? 'Unmute' : 'Mute'}>
+          <Icon name={muted ? 'volume-off' : 'volume-high'} size={20} color="#F5F7FB" />
+        </Pressable>
+        <View style={pp.screenControls}>
+          <Pressable onPress={onToggleCc} hitSlop={8} accessibilityRole="button" accessibilityLabel="Subtitles">
+            <Text style={[pp.cc, ccOn && { color: C.lime }]}>CC</Text>
+          </Pressable>
+          <Pressable onPress={onFullscreen} hitSlop={8} accessibilityRole="button" accessibilityLabel="Enter fullscreen">
+            <Icon name="fullscreen" size={20} color="#F5F7FB" />
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+});
+
+function PhoneNowPlaying({
+  channels, width, onSelect, onOpenSettings, onViewAll,
+}: {
+  channels: Channel[];
+  width: number;
+  onSelect: (c: Channel) => void;
+  onOpenSettings: () => void;
+  onViewAll: () => void;
+}) {
+  const cardW = Math.floor((width - 48 - PH_CARD_GAP_X) / 2);
+  const cardH = Math.round((cardW * 98) / 163);
+  const rows: Channel[][] = [];
+  for (let i = 0; i < channels.length; i += 2) rows.push(channels.slice(i, i + 2));
+
+  return (
+    <ScrollView style={pp.below} contentContainerStyle={pp.belowContent} showsVerticalScrollIndicator={false}>
+      <Pressable
+        style={pp.settingsBtn}
+        onPress={onOpenSettings}
+        accessibilityRole="button"
+        accessibilityLabel="Playback settings"
+      >
+        <Icon name="cog-outline" size={21} color="#F5F7FB" />
+        <Text style={pp.settingsLabel}>Playback settings</Text>
+        <Icon name="chevron-right" size={18} color="#F5F7FB" />
+      </Pressable>
+
+      <View style={pp.moreHead}>
+        <Text style={pp.moreTitle}>More channels</Text>
+        <Pressable onPress={onViewAll} hitSlop={8} accessibilityRole="button" accessibilityLabel="View all channels">
+          <Text style={pp.viewAll}>View all</Text>
+        </Pressable>
+      </View>
+
+      {rows.map((row, idx) => (
+        <View key={idx} style={pp.cardRow}>
+          {row.map((ch, col) => (
+            <PhoneCard
+              key={keyExtractor(ch, idx * 2 + col)}
+              channel={ch}
+              isActive={false}
+              w={cardW}
+              h={cardH}
+              onPress={onSelect}
+            />
+          ))}
+        </View>
+      ))}
+      {channels.length === 0 && (
+        <Text style={pp.empty}>No other channels</Text>
+      )}
+    </ScrollView>
+  );
+}
+
+function PhonePlaybackSettings({
+  statusH, channel, serverIdx, audioLang, subsLang, qualityLabel, aspectMode,
+  onClose, onServer, onAudio, onSubs, onQuality, onAspect,
+}: {
+  statusH: number;
+  channel: Channel;
+  serverIdx: number;
+  audioLang: string;
+  subsLang: string;
+  qualityLabel: string;
+  aspectMode: AspectMode;
+  onClose: () => void;
+  onServer: (i: number) => void;
+  onAudio: (v: string) => void;
+  onSubs: (v: string) => void;
+  onQuality: () => void;
+  onAspect: (m: AspectMode) => void;
+}) {
+  return (
+    <View style={[pset.root, { paddingTop: statusH }]}>
+      <View style={pset.header}>
+        <Text style={pset.title}>Playback settings</Text>
+        <Pressable style={pset.close} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close settings">
+          <Text style={pset.closeMark}>×</Text>
+        </Pressable>
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={pset.scroll}>
+        <View style={pset.preview}>
+          <View style={pset.thumb}>
+            {!!channel.logo && (
+              <Image source={{ uri: channel.logo }} style={pset.thumbImg} resizeMode="contain" />
+            )}
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={pset.liveLine} numberOfLines={1}>{`● LIVE · CHANNEL ${chNum(channel) || '—'}`}</Text>
+            <Text style={pset.prog} numberOfLines={1}>{channel.name}</Text>
+          </View>
+        </View>
+
+        <View style={pset.block}>
+          <View style={pset.secHead}>
+            <Text style={pset.secTitle}>Streaming server</Text>
+            <Text style={pset.secCount}>{`${PLAYBACK_SERVERS.length} available`}</Text>
+          </View>
+          {PLAYBACK_SERVERS.map((srv, i) => {
+            const on = i === serverIdx;
+            return (
+              <Pressable
+                key={srv.name}
+                onPress={() => onServer(i)}
+                style={[pset.server, on && pset.serverOn]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
+              >
+                <View style={[pset.radio, on && pset.radioOn]}>
+                  {on && <View style={pset.radioDot} />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[pset.serverName, on && { color: C.lime }]}>{srv.name}</Text>
+                  <Text style={pset.serverDetail}>{srv.detail}</Text>
+                </View>
+                {on && <Text style={pset.active}>ACTIVE</Text>}
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <View style={pset.block}>
+          <Text style={pset.secTitle}>Audio language</Text>
+          <View style={pset.chips}>
+            {PLAYBACK_AUDIO.map(lang => {
+              const on = lang === audioLang;
+              return (
+                <Pressable key={lang} onPress={() => onAudio(lang)} style={[pset.chip, on && pset.chipOn]}>
+                  <Text style={[pset.chipText, on && pset.chipTextOn]}>{lang}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={pset.block}>
+          <Text style={pset.secTitle}>Subtitles</Text>
+          <View style={pset.chips}>
+            {PLAYBACK_SUBS.map(lang => {
+              const on = lang === subsLang;
+              return (
+                <Pressable key={lang} onPress={() => onSubs(lang)} style={[pset.chip, on && pset.chipOn]}>
+                  <Text style={[pset.chipText, on && pset.chipTextOn]}>{lang}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={pset.block}>
+          <Text style={pset.secTitle}>Aspect ratio</Text>
+          <View style={pset.chips}>
+            {ASPECT_MODES.map(a => {
+              const on = a.mode === aspectMode;
+              return (
+                <Pressable
+                  key={a.mode}
+                  onPress={() => onAspect(a.mode)}
+                  style={[pset.chip, on && pset.chipOn]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                >
+                  <Text style={[pset.chipText, on && pset.chipTextOn]}>{a.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <Pressable style={pset.quality} onPress={onQuality} accessibilityRole="button" accessibilityLabel="Video quality">
+          <Text style={pset.qualityLabel}>Video quality</Text>
+          <Text style={pset.qualityValue}>{`${qualityLabel}  ›`}</Text>
+        </Pressable>
+
+        <Pressable style={pset.done} onPress={onClose} accessibilityRole="button" accessibilityLabel="Done">
+          <Text style={pset.doneText}>Done</Text>
+        </Pressable>
+      </ScrollView>
+    </View>
+  );
+}
+
+const pp = StyleSheet.create({
+  scrimTop: {
+    position: 'absolute', top: 0, left: 0, right: 0, height: '30%',
+    backgroundColor: 'rgba(5,9,15,0.25)',
+  },
+  scrimBottom: {
+    position: 'absolute', bottom: 0, left: 0, right: 0, height: '40%',
+    backgroundColor: 'rgba(5,9,15,0.72)',
+  },
+  liveBadge: {
+    position: 'absolute', left: 16, top: 16,
+    backgroundColor: '#341B26', borderRadius: 6, padding: 7,
+  },
+  liveText: { color: '#FF8798', fontSize: 10, lineHeight: 12, fontWeight: '700' },
+  hdText: {
+    position: 'absolute', right: 16, top: 20,
+    color: '#F5F7FB', fontSize: 10, lineHeight: 12, fontWeight: '500',
+  },
+  transport: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28,
+  },
+  roundBtn: {
+    width: 38, height: 38, borderRadius: 19, backgroundColor: '#141F2C',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  pauseBtn: {
+    width: 56, height: 56, borderRadius: 28, backgroundColor: C.lime,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  videoBar: {
+    position: 'absolute', left: 16, right: 16, bottom: 8, height: 32,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+  },
+  screenControls: { flexDirection: 'row', alignItems: 'center', gap: 18 },
+  cc: { color: '#F5F7FB', fontSize: 12, lineHeight: 15, fontWeight: '700' },
+  below: { flex: 1, backgroundColor: '#090E15' },
+  belowContent: { paddingBottom: 28 },
+  settingsBtn: {
+    marginTop: 20, marginHorizontal: 24, height: 45, borderRadius: 12,
+    backgroundColor: '#141F2C', paddingHorizontal: 12,
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+  },
+  settingsLabel: { flex: 1, color: '#F5F7FB', fontSize: 13, lineHeight: 16, fontWeight: '600' },
+  moreHead: {
+    marginTop: 20, marginBottom: 12, paddingHorizontal: 24,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+  },
+  moreTitle: { color: '#F5F7FB', fontSize: 18, lineHeight: 22, fontWeight: '600' },
+  viewAll: { color: C.lime, fontSize: 12, lineHeight: 15, fontWeight: '500' },
+  cardRow: {
+    flexDirection: 'row',
+    gap: PH_CARD_GAP_X,
+    paddingHorizontal: 24,
+    marginBottom: PH_CARD_GAP_Y,
+  },
+  empty: { color: '#A8B7C8', fontSize: 13, textAlign: 'center', marginTop: 12 },
+});
+
+const pset = StyleSheet.create({
+  root: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 40,
+    backgroundColor: '#090E15',
+  },
+  header: {
+    height: 70, paddingHorizontal: 24,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+  },
+  title: { fontSize: 22, lineHeight: 27, fontWeight: '700', color: '#F5F7FB' },
+  close: {
+    width: 40, height: 40, borderRadius: 20, backgroundColor: '#141F2C',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  closeMark: { fontSize: 24, lineHeight: 29, color: '#F5F7FB' },
+  scroll: { paddingBottom: 28 },
+  preview: {
+    marginHorizontal: 24, marginTop: 4, height: 82, borderRadius: 14,
+    backgroundColor: '#141F2C', padding: 10, flexDirection: 'row', alignItems: 'center', gap: 12,
+  },
+  thumb: {
+    width: 100, height: 62, borderRadius: 8, backgroundColor: '#0F1D2D', overflow: 'hidden',
+  },
+  thumbImg: { width: '100%', height: '100%' },
+  liveLine: { fontSize: 10, lineHeight: 12, fontWeight: '600', color: C.lime },
+  prog: { marginTop: 6, fontSize: 16, lineHeight: 19, fontWeight: '600', color: '#F5F7FB' },
+  block: { marginTop: 20, paddingHorizontal: 24, gap: 8 },
+  secHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  secTitle: { fontSize: 16, lineHeight: 19, fontWeight: '600', color: '#F5F7FB' },
+  secCount: { fontSize: 11, lineHeight: 13, fontWeight: '400', color: '#A8B7C8' },
+  server: {
+    minHeight: 52, borderRadius: 10, backgroundColor: '#141F2C',
+    padding: 10, flexDirection: 'row', alignItems: 'center', gap: 12,
+    borderWidth: 1, borderColor: 'transparent',
+  },
+  serverOn: { backgroundColor: '#1D2C22', borderColor: C.lime },
+  radio: {
+    width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: '#64778D',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  radioOn: { borderColor: C.lime },
+  radioDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.lime },
+  serverName: { fontSize: 13, lineHeight: 16, fontWeight: '600', color: '#F5F7FB' },
+  serverDetail: { marginTop: 3, fontSize: 11, lineHeight: 13, fontWeight: '400', color: '#A8B7C8' },
+  active: { fontSize: 9, lineHeight: 11, fontWeight: '600', color: C.lime },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    height: 37, borderRadius: 9, backgroundColor: '#141F2C',
+    paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center',
+  },
+  chipOn: { backgroundColor: C.lime },
+  chipText: { fontSize: 12, lineHeight: 15, fontWeight: '500', color: '#A8B7C8' },
+  chipTextOn: { fontWeight: '600', color: '#10190C' },
+  quality: {
+    marginTop: 20, marginHorizontal: 24, height: 40, borderRadius: 10,
+    backgroundColor: '#141F2C', paddingHorizontal: 12,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+  },
+  qualityLabel: { fontSize: 13, lineHeight: 16, fontWeight: '500', color: '#F5F7FB' },
+  qualityValue: { fontSize: 12, lineHeight: 15, fontWeight: '500', color: C.lime },
+  done: {
+    marginTop: 20, marginHorizontal: 24, height: 45, borderRadius: 12,
+    backgroundColor: C.lime, alignItems: 'center', justifyContent: 'center',
+  },
+  doneText: { fontSize: 14, lineHeight: 17, fontWeight: '600', color: '#10190C' },
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // AdvancedUIScreen — main
 // ─────────────────────────────────────────────────────────────────────────────
 const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
@@ -1531,9 +2324,14 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     [countryChannels, selectedGenre],
   );
 
+  const tvScale = Math.max(width, height) / 1920;
   const tvM = useMemo(
-    () => (isTV ? makeTv(Math.max(width, height) / 1920) : null),
-    [width, height],
+    () => (isTV ? makeTv(tvScale) : null),
+    [tvScale],
+  );
+  const tvPlayer = useMemo(
+    () => (isTV ? makeTvPlayer(tvScale) : null),
+    [tvScale],
   );
 
   const goSports = useCallback(() => {
@@ -1566,6 +2364,24 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
   const [isPaused, setIsPaused] = useState(false);
   const togglePause = useCallback(() => setIsPaused(p => !p), []);
 
+  // Playback-settings UI only — does not switch streams yet.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [serverIdx, setServerIdx] = useState(0);
+  const [audioLang, setAudioLang] = useState('English');
+  const [subsLang, setSubsLang] = useState('Off');
+  const [qualityIdx, setQualityIdx] = useState(0);
+  const [ccOn, setCcOn] = useState(false);
+  const [mutedUi, setMutedUi] = useState(false);
+  const settingsOpenRef = useRef(false);
+  const qualityLabel = PLAYBACK_QUALITY[qualityIdx] ?? PLAYBACK_QUALITY[0];
+
+  // Aspect ratio — kept across channel changes, like a TV picture setting.
+  // Passed to <VideoPlayer>; changing it never reconnects the stream.
+  const [aspectMode, setAspectMode] = useState<AspectMode>('fit');
+  const cycleAspect = useCallback(() => setAspectMode(m => nextAspectMode(m)), []);
+
+  useEffect(() => { settingsOpenRef.current = settingsOpen; }, [settingsOpen]);
+
   const exitBtnRef = useRef<any>(null);
   const playPauseRef = useRef<any>(null);
   const [exitBtnTag, setExitBtnTag] = useState<number | null>(null);
@@ -1573,6 +2389,7 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
   const fullscreenActive = !isTV && !!playingChannel && (manualFullscreen || isLandscape);
 
   const enterFullscreen = useCallback(() => {
+    setSettingsOpen(false);
     setChromeSettled(false);
     lockToLandscape();
     setManualFullscreen(true);
@@ -1585,7 +2402,10 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     lockToPortrait();
   }, [armSettleDelay]);
 
-  useEffect(() => { setIsPaused(false); }, [playingChannel?.id]);
+  useEffect(() => {
+    setIsPaused(false);
+    setSettingsOpen(false);
+  }, [playingChannel?.id]);
 
   useEffect(() => {
     if (fullscreenActive) {
@@ -1625,12 +2445,16 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
       exitFullscreen();
       return;
     }
+    if (settingsOpen) {
+      setSettingsOpen(false);
+      return;
+    }
     if (isTV && playingChannel) {
       setPlayingChannel(null);
       return;
     }
     setIsNowPlayingPage(false);
-  }, [fullscreenActive, exitFullscreen, playingChannel]);
+  }, [fullscreenActive, exitFullscreen, settingsOpen, playingChannel]);
 
   useEffect(() => {
     const tvPlaying = isTV && !!playingChannel;
@@ -1648,7 +2472,24 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
   const resetControlsHideTimer = useCallback(() => {
     setShowControls(true);
     if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => setShowControls(false), 4500);
+    hideTimer.current = setTimeout(() => {
+      if (!settingsOpenRef.current) setShowControls(false);
+    }, 4500);
+  }, []);
+
+  const openSettings = useCallback(() => {
+    setSettingsOpen(true);
+    setShowControls(true);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+  }, []);
+
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    resetControlsHideTimer();
+  }, [resetControlsHideTimer]);
+
+  const cycleQuality = useCallback(() => {
+    setQualityIdx(i => (i + 1) % PLAYBACK_QUALITY.length);
   }, []);
 
   useEffect(() => {
@@ -1657,15 +2498,6 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
   }, [fullscreenActive, isTV, playingChannel, resetControlsHideTimer]);
 
   useSafeTVEvents(resetControlsHideTimer);
-
-  // ── Dimensions (Now Playing page) ─────────────────────────────────────────
-  const GRID_PADDING = 12;
-  const CARD_GAP     = 10;
-
-  const recCols       = NOW_PLAYING_REC_COLS;
-  const recCardWidth  = Math.floor(
-    (width - GRID_PADDING * 2 - CARD_GAP * (recCols - 1)) / recCols,
-  );
 
   const videoNowPlayingH = Math.min(
     Math.round(width / VIDEO_ASPECT_RATIO),
@@ -1682,29 +2514,6 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
       .filter(ch => ch.id !== playingChannel.id)
       .slice(0, 6);
   }, [displayChannels, playingChannel]);
-
-  const renderRecCard = useCallback(
-    ({ item }: { item: Channel }) => (
-      <View style={{ marginBottom: CARD_GAP }}>
-        <RecCard
-          channel={item}
-          isActive={playingChannel?.id === item.id}
-          cardWidth={recCardWidth}
-          onPress={handleChannelSelect}
-        />
-      </View>
-    ),
-    [recCardWidth, playingChannel, handleChannelSelect],
-  );
-
-  const getRecItemLayout = useCallback(
-    (_: any, index: number) => {
-      const rowH = Math.round(recCardWidth * 0.72) + CARD_GAP;
-      const row  = Math.floor(index / recCols);
-      return { length: rowH, offset: rowH * row, index };
-    },
-    [recCardWidth, recCols],
-  );
 
   const isPortraitPhone = !isTV && !isLandscape;
 
@@ -1723,16 +2532,15 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     };
   }, [isTV, fullscreenActive, videoNowPlayingH, STATUS_BAR_HEIGHT]);
 
-  const showCenterPlayPause =
-    isNowPlayingPage || fullscreenActive || isTV
-      ? (fullscreenActive || isTV ? showControls : true)
-      : false;
+  const showPhoneChrome =
+    isPortraitPhone && isNowPlayingPage && !!playingChannel && !fullscreenActive;
+  const showCenterPlayPause = fullscreenActive && showControls;
 
   // ════════════════════════════════════════════════════════════════════════
   // Single render tree
   // ════════════════════════════════════════════════════════════════════════
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, showPhoneChrome && { backgroundColor: '#090E15' }]}>
       <StatusBar
         barStyle="light-content"
         backgroundColor="transparent"
@@ -1753,10 +2561,12 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             fullscreen={fullscreenActive}
             paused={isPaused}
             onFullscreenDismiss={exitFullscreen}
+            aspectMode={aspectMode}
           />
 
           {(fullscreenActive || isTV) && (
             <Pressable
+              focusable={false}
               style={[StyleSheet.absoluteFill, { zIndex: showControls ? 1 : 10 }]}
               onPress={resetControlsHideTimer}
             />
@@ -1777,16 +2587,17 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             </Pressable>
           )}
 
-          {isNowPlayingPage && !fullscreenActive && !isTV && (
-            <Pressable
-              style={npStyles.fsToggleBtn}
-              onPress={enterFullscreen}
-              hitSlop={10}
-              accessibilityLabel="Enter fullscreen"
-              accessibilityRole="button"
-            >
-              <Icon name="fullscreen" size={20} color="#fff" />
-            </Pressable>
+          {showPhoneChrome && playingChannel && (
+            <PhoneVideoChrome
+              channel={playingChannel}
+              paused={isPaused}
+              muted={mutedUi}
+              ccOn={ccOn}
+              onTogglePause={togglePause}
+              onToggleMute={() => setMutedUi(v => !v)}
+              onToggleCc={() => setCcOn(v => !v)}
+              onFullscreen={enterFullscreen}
+            />
           )}
 
           {fullscreenActive && (
@@ -1799,6 +2610,20 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
               hitSlop={8}
             >
               <Icon name="fullscreen-exit" size={22} color="#fff" />
+            </TouchableOpacity>
+          )}
+
+          {/* Aspect ratio (phone fullscreen) — sits left of the exit button */}
+          {fullscreenActive && chromeSettled && showControls && (
+            <TouchableOpacity
+              style={fsStyles.aspectBtn}
+              onPress={() => { cycleAspect(); resetControlsHideTimer(); }}
+              accessibilityLabel={`Aspect ratio: ${aspectLabel(aspectMode)}`}
+              accessibilityRole="button"
+              hitSlop={8}
+            >
+              <Icon name="aspect-ratio" size={20} color="#fff" />
+              <Text style={fsStyles.aspectText}>{aspectLabel(aspectMode)}</Text>
             </TouchableOpacity>
           )}
 
@@ -1815,41 +2640,30 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             </View>
           )}
 
-          {isTV && showControls && (
-            <View style={styles.lsOverlay}>
-              <View style={[styles.lsTopBar, { paddingTop: STATUS_BAR_HEIGHT + 4 }]}>
-                <View style={styles.lsTopLeft}>
-                  <View style={styles.logoIcon}>
-                    <Icon name="grid" size={22} color="#fff" />
-                  </View>
-                  <View>
-                    <Text style={styles.lsAppName}>{APP_CONFIG.APP_NAME}</Text>
-                    <Text style={styles.lsMode}>Advanced Mode</Text>
-                  </View>
-                </View>
-                <View style={styles.lsTopRight}>
-                  {playingChannel && (
-                    <View style={styles.lsChannelBadge}>
-                      <Text style={styles.lsChName} numberOfLines={1}>{playingChannel.name}</Text>
-                    </View>
-                  )}
-                  <Pressable
-                    style={styles.lsIconBtn}
-                    onPress={() => setPlayingChannel(null)}
-                    accessibilityLabel="Back to channel grid"
-                    accessibilityRole="button"
-                  >
-                    <Icon name="view-grid-outline" size={22} color="#94a3b8" />
-                  </Pressable>
-                  <Pressable
-                    style={styles.lsIconBtn}
-                    onPress={() => navigation.navigate('Selection')}
-                  >
-                    <Icon name="cog-outline" size={22} color="#94a3b8" />
-                  </Pressable>
-                </View>
-              </View>
-            </View>
+          {isTV && tvPlayer && playingChannel && (showControls || settingsOpen) && (
+            <TvPlayerChrome
+              m={tvPlayer}
+              channel={playingChannel}
+              paused={isPaused}
+              muted={mutedUi}
+              settingsOpen={settingsOpen}
+              serverIdx={serverIdx}
+              audioLang={audioLang}
+              subsLang={subsLang}
+              qualityLabel={qualityLabel}
+              aspectMode={aspectMode}
+              onBack={() => setPlayingChannel(null)}
+              onTogglePause={togglePause}
+              onMute={() => setMutedUi(v => !v)}
+              onOpenSettings={openSettings}
+              onCloseSettings={closeSettings}
+              onServer={setServerIdx}
+              onAudio={setAudioLang}
+              onSubs={setSubsLang}
+              onQuality={cycleQuality}
+              onAspect={setAspectMode}
+              onCycleAspect={cycleAspect}
+            />
           )}
 
           {!chromeSettled && (fullscreenActive) && (
@@ -1873,49 +2687,33 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
         />
       )}
 
-      {/* ── Portrait phone: Now Playing info + Up Next (UNCHANGED) ───────── */}
-      {isPortraitPhone && isNowPlayingPage && playingChannel && !fullscreenActive && (
-        <>
-          <View style={npStyles.infoStrip}>
-            <View style={npStyles.infoLeft}>
-              <Text style={npStyles.infoName}>{playingChannel.name}</Text>
-              {playingChannel.language ? (
-                <Text style={npStyles.infoMeta}>{playingChannel.language}</Text>
-              ) : null}
-            </View>
-            {playingChannel.isFavorite && (
-              <View style={npStyles.favBadge}>
-                <Icon name="star" size={11} color="#fbbf24" />
-                <Text style={npStyles.favText}>Favourite</Text>
-              </View>
-            )}
-          </View>
+      {/* Phone player: settings button + 6 list-sized channel cards. No top bar. */}
+      {showPhoneChrome && (
+        <PhoneNowPlaying
+          channels={recommendedChannels}
+          width={width}
+          onSelect={handleChannelSelect}
+          onOpenSettings={openSettings}
+          onViewAll={() => setIsNowPlayingPage(false)}
+        />
+      )}
 
-          <ScrollView style={npStyles.scrollArea} showsVerticalScrollIndicator={false}>
-            <SectionHeader
-              icon="television-play"
-              iconColor="#22c55e"
-              title="Up Next"
-              count={recommendedChannels.length}
-            />
-            <FlatList
-              data={recommendedChannels}
-              renderItem={renderRecCard}
-              keyExtractor={keyExtractor}
-              numColumns={recCols}
-              columnWrapperStyle={{ gap: CARD_GAP }}
-              contentContainerStyle={{ paddingHorizontal: GRID_PADDING, paddingBottom: 28 }}
-              scrollEnabled={false}
-              getItemLayout={getRecItemLayout}
-              ListEmptyComponent={
-                <View style={styles.emptyState}>
-                  <Icon name="television-off" size={36} color="#1e293b" />
-                  <Text style={styles.emptyTitle}>No recommendations</Text>
-                </View>
-              }
-            />
-          </ScrollView>
-        </>
+      {showPhoneChrome && settingsOpen && playingChannel && (
+        <PhonePlaybackSettings
+          statusH={STATUS_BAR_HEIGHT}
+          channel={playingChannel}
+          serverIdx={serverIdx}
+          audioLang={audioLang}
+          subsLang={subsLang}
+          qualityLabel={qualityLabel}
+          aspectMode={aspectMode}
+          onClose={closeSettings}
+          onServer={setServerIdx}
+          onAudio={setAudioLang}
+          onSubs={setSubsLang}
+          onQuality={cycleQuality}
+          onAspect={setAspectMode}
+        />
       )}
 
       {/* ── NEW: Phone home (Figma) ──────────────────────────────────────── */}
@@ -2058,6 +2856,25 @@ const fsStyles = StyleSheet.create({
     zIndex: 30,
     elevation: 30,
   },
+
+  // Aspect ratio button — sits just left of the 42px exit button.
+  aspectBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 66,
+    height: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    zIndex: 30,
+    elevation: 30,
+  },
+  aspectText: { color: '#fff', fontSize: 12, fontWeight: '700', letterSpacing: 0.3 },
 
   topPill: {
     position: 'absolute',
