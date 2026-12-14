@@ -1,0 +1,2425 @@
+/* IPTV guide · Color */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+position: relative;
+width: 1280px;
+height: 981px;
+background: #FFFFFF;
+/* Status bar */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+justify-content: space-between;
+align-items: center;
+padding: 0px 64px;
+width: 1280px;
+height: 64px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* IPTV / DESIGN REFERENCE */
+width: 175px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #2E3640;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* OBSERVED FROM APP SCREENS */
+width: 202px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #666E78;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Divider */
+width: 1280px;
+height: 1px;
+background: #E6E8EB;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Page title */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 52px 64px 48px;
+gap: 16px;
+width: 1280px;
+height: 182px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Color */
+width: 93px;
+height: 44px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 36px;
+line-height: 44px;
+/* identical to box height */
+color: #12171F;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* The palette observed in the Live TV experience. */
+width: 408px;
+height: 22px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 18px;
+line-height: 22px;
+/* identical to box height */
+color: #636B75;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Sections */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px 64px 64px;
+gap: 24px;
+width: 1280px;
+height: 734px;
+/* Inside auto layout */
+flex: none;
+order: 3;
+align-self: stretch;
+flex-grow: 0;
+/* Core palette */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 24px 0px;
+gap: 48px;
+width: 1152px;
+height: 391px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* Description */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 10px;
+width: 264px;
+height: 100px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Core palette */
+width: 107px;
+height: 22px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 18px;
+line-height: 22px;
+/* identical to box height */
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Solid colors sampled from the TV and Android Live TV screens. Names describe observed roles, not published tokens. */
+width: 264px;
+height: 68px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 14px;
+line-height: 17px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Examples */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 24px;
+gap: 18px;
+width: 840px;
+height: 343px;
+background: #F5F5F5;
+border-radius: 13px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* PRIMARY & SUPPORTING COLORS */
+width: 219px;
+height: 15px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 12px;
+line-height: 15px;
+/* identical to box height */
+letter-spacing: 0.8px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Swatch row */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 122px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Canvas / deep navy */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 8px;
+width: 253.33px;
+height: 122px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 1;
+/* #090C12 */
+width: 253.33px;
+height: 72px;
+background: #090C12;
+border-radius: 8px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* #090C12 */
+width: 66px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Canvas / deep navy */
+width: 253.33px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* TV gradient start */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 8px;
+width: 253.33px;
+height: 122px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* #111C29 */
+width: 253.33px;
+height: 72px;
+background: #111C29;
+border-radius: 8px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* #111C29 */
+width: 61px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* TV gradient start */
+width: 253.33px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Raised surface */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 8px;
+width: 253.33px;
+height: 122px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+flex-grow: 1;
+/* #1A2635 */
+width: 253.33px;
+height: 72px;
+background: #1A2635;
+border-radius: 8px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* #1A2635 */
+width: 65px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Raised surface */
+width: 253.33px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Swatch row */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 122px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Action / focus */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 8px;
+width: 253.33px;
+height: 122px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 1;
+/* #C4F565 */
+width: 253.33px;
+height: 72px;
+background: #C4F565;
+border-radius: 8px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* #C4F565 */
+width: 68px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Action / focus */
+width: 253.33px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Primary text */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 8px;
+width: 253.33px;
+height: 122px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* #F5F7FB */
+box-sizing: border-box;
+width: 253.33px;
+height: 72px;
+background: #F5F7FB;
+border: 1px solid #DDE1E5;
+border-radius: 8px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* #F5F7FB */
+width: 64px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Primary text */
+width: 253.33px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Secondary text */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 8px;
+width: 253.33px;
+height: 122px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+flex-grow: 1;
+/* #95A2B7 */
+width: 253.33px;
+height: 72px;
+background: #95A2B7;
+border-radius: 8px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* #95A2B7 */
+width: 67px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Secondary text */
+width: 253.33px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Color in context */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 24px 0px;
+gap: 48px;
+width: 1152px;
+height: 255px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Description */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 10px;
+width: 264px;
+height: 83px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Color in context */
+width: 137px;
+height: 22px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 18px;
+line-height: 22px;
+/* identical to box height */
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* The app layers dark surfaces and imagery, reserving the bright accent for emphasis and interaction. */
+width: 264px;
+height: 51px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 14px;
+line-height: 17px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Examples */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 24px;
+gap: 18px;
+width: 840px;
+height: 207px;
+background: #F5F5F5;
+border-radius: 13px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* OBSERVED APPLICATION */
+width: 162px;
+height: 15px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 12px;
+line-height: 15px;
+/* identical to box height */
+letter-spacing: 0.8px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Background */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Background */
+width: 145px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* #111C29 → #090C12 gradient on TV */
+width: 631px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Emphasis */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Emphasis */
+width: 145px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Lime for primary actions, labels and focus */
+width: 631px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Text */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 3;
+align-self: stretch;
+flex-grow: 0;
+/* Text */
+width: 145px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Off-white for primary; blue-gray for supporting copy */
+width: 631px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Media */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 4;
+align-self: stretch;
+flex-grow: 0;
+/* Media */
+width: 145px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Dark image overlays protect title legibility */
+width: 631px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* IPTV guide · Typography */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+position: relative;
+width: 1280px;
+height: 1157px;
+background: #FFFFFF;
+/* Status bar */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+justify-content: space-between;
+align-items: center;
+padding: 0px 64px;
+width: 1280px;
+height: 64px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* IPTV / DESIGN REFERENCE */
+width: 175px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #2E3640;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* OBSERVED FROM APP SCREENS */
+width: 202px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #666E78;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Divider */
+width: 1280px;
+height: 1px;
+background: #E6E8EB;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Page title */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 52px 64px 48px;
+gap: 16px;
+width: 1280px;
+height: 182px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Typography */
+width: 206px;
+height: 44px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 36px;
+line-height: 44px;
+/* identical to box height */
+color: #12171F;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* The type family and hierarchy used across TV and mobile. */
+width: 493px;
+height: 22px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 18px;
+line-height: 22px;
+/* identical to box height */
+color: #636B75;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Sections */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px 64px 64px;
+gap: 24px;
+width: 1280px;
+height: 910px;
+/* Inside auto layout */
+flex: none;
+order: 3;
+align-self: stretch;
+flex-grow: 0;
+/* Typeface */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 24px 0px;
+gap: 48px;
+width: 1152px;
+height: 299px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* Description */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 10px;
+width: 264px;
+height: 100px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Typeface */
+width: 80px;
+height: 22px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 18px;
+line-height: 22px;
+/* identical to box height */
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Inter is the shared family in the sampled TV and Android screens. Weight creates hierarchy without changing the typeface. */
+width: 264px;
+height: 68px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 14px;
+line-height: 17px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Examples */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 24px;
+gap: 18px;
+width: 840px;
+height: 251px;
+background: #F5F5F5;
+border-radius: 13px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* INTER / FOUR WEIGHTS */
+width: 161px;
+height: 15px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 12px;
+line-height: 15px;
+/* identical to box height */
+letter-spacing: 0.8px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Regular */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 18px;
+width: 792px;
+height: 29px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Regular */
+width: 125px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Aa The quick brown fox */
+width: 274px;
+height: 29px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 24px;
+line-height: 29px;
+/* identical to box height */
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Medium */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 18px;
+width: 792px;
+height: 29px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Medium */
+width: 125px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Aa The quick brown fox */
+width: 276px;
+height: 29px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 24px;
+line-height: 29px;
+/* identical to box height */
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Semi Bold */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 18px;
+width: 792px;
+height: 29px;
+/* Inside auto layout */
+flex: none;
+order: 3;
+align-self: stretch;
+flex-grow: 0;
+/* Semi Bold */
+width: 125px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Aa The quick brown fox */
+width: 279px;
+height: 29px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 600;
+font-size: 24px;
+line-height: 29px;
+/* identical to box height */
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Bold */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 18px;
+width: 792px;
+height: 29px;
+/* Inside auto layout */
+flex: none;
+order: 4;
+align-self: stretch;
+flex-grow: 0;
+/* Bold */
+width: 125px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Aa The quick brown fox */
+width: 281px;
+height: 29px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 700;
+font-size: 24px;
+line-height: 29px;
+/* identical to box height */
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Type scale */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 24px 0px;
+gap: 48px;
+width: 1152px;
+height: 523px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Description */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 10px;
+width: 264px;
+height: 83px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Type scale */
+width: 93px;
+height: 22px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 18px;
+line-height: 22px;
+/* identical to box height */
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* The examples below are representative sizes from the two Live TV screens; values are in design pixels. */
+width: 264px;
+height: 51px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 14px;
+line-height: 17px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Examples */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 24px;
+gap: 18px;
+width: 840px;
+height: 475px;
+background: #F5F5F5;
+border-radius: 13px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* TV / 1920 × 1080 */
+width: 119px;
+height: 15px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 12px;
+line-height: 15px;
+/* identical to box height */
+letter-spacing: 0.8px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Featured title */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Featured title */
+width: 200px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 52 · Bold */
+width: 63px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Page title */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Page title */
+width: 200px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 48 · Bold */
+width: 64px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Section heading */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 3;
+align-self: stretch;
+flex-grow: 0;
+/* Section heading */
+width: 200px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 30 · Semi Bold */
+width: 103px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Channel title */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 4;
+align-self: stretch;
+flex-grow: 0;
+/* Channel title */
+width: 200px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 26 · Semi Bold */
+width: 102px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Body / controls */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 5;
+align-self: stretch;
+flex-grow: 0;
+/* Body / controls */
+width: 200px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 20–24 · Regular to Semi Bold */
+width: 205px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Divider */
+width: 792px;
+height: 1px;
+background: #DEE1E5;
+/* Inside auto layout */
+flex: none;
+order: 6;
+align-self: stretch;
+flex-grow: 0;
+/* ANDROID / 390 × 844 */
+width: 149px;
+height: 15px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 12px;
+line-height: 15px;
+/* identical to box height */
+letter-spacing: 0.8px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 7;
+flex-grow: 0;
+/* Page title */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 8;
+align-self: stretch;
+flex-grow: 0;
+/* Page title */
+width: 200px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 30 · Bold */
+width: 64px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Featured title */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 9;
+align-self: stretch;
+flex-grow: 0;
+/* Featured title */
+width: 200px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 24 · Semi Bold */
+width: 102px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Section heading */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 10;
+align-self: stretch;
+flex-grow: 0;
+/* Section heading */
+width: 200px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 18 · Semi Bold */
+width: 100px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Channel title */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 11;
+align-self: stretch;
+flex-grow: 0;
+/* Channel title */
+width: 200px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 15 · Semi Bold */
+width: 100px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Supporting labels */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 12;
+align-self: stretch;
+flex-grow: 0;
+/* Supporting labels */
+width: 200px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 9–13 · Regular to Bold */
+width: 154px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* IPTV guide · Theme & UI */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+position: relative;
+width: 1280px;
+height: 1025px;
+background: #FFFFFF;
+/* Status bar */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+justify-content: space-between;
+align-items: center;
+padding: 0px 64px;
+width: 1280px;
+height: 64px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* IPTV / DESIGN REFERENCE */
+width: 175px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #2E3640;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* OBSERVED FROM APP SCREENS */
+width: 202px;
+height: 16px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 13px;
+line-height: 16px;
+/* identical to box height */
+color: #666E78;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Divider */
+width: 1280px;
+height: 1px;
+background: #E6E8EB;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Page title */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 52px 64px 48px;
+gap: 16px;
+width: 1280px;
+height: 182px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Theme & interface */
+width: 317px;
+height: 44px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 36px;
+line-height: 44px;
+/* identical to box height */
+color: #12171F;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* The visual language, layout and interaction details behind the app. */
+width: 564px;
+height: 22px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 18px;
+line-height: 22px;
+/* identical to box height */
+color: #636B75;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 0;
+/* Sections */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px 64px 64px;
+gap: 24px;
+width: 1280px;
+height: 778px;
+/* Inside auto layout */
+flex: none;
+order: 3;
+align-self: stretch;
+flex-grow: 0;
+/* Visual direction */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 24px 0px;
+gap: 48px;
+width: 1152px;
+height: 255px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+align-self: stretch;
+flex-grow: 0;
+/* Description */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 10px;
+width: 264px;
+height: 83px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Visual direction */
+width: 133px;
+height: 22px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 18px;
+line-height: 22px;
+/* identical to box height */
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* A cinema-inspired dark interface keeps live programming in focus. These principles describe the current screens. */
+width: 264px;
+height: 51px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 14px;
+line-height: 17px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Examples */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 24px;
+gap: 18px;
+width: 840px;
+height: 207px;
+background: #F5F5F5;
+border-radius: 13px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* DARK, EDITORIAL, CONTENT-FIRST */
+width: 228px;
+height: 15px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 12px;
+line-height: 15px;
+/* identical to box height */
+letter-spacing: 0.8px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Backdrop */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Backdrop */
+width: 135px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Deep navy-to-black gradients */
+width: 641px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Accent */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* Accent */
+width: 135px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Electric lime for active and primary elements */
+width: 641px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Imagery */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 3;
+align-self: stretch;
+flex-grow: 0;
+/* Imagery */
+width: 135px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Full-bleed channel images with dark overlays */
+width: 641px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Mood */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 4;
+align-self: stretch;
+flex-grow: 0;
+/* Mood */
+width: 135px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Calm, high-contrast and media-led */
+width: 641px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Interface details */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 24px 0px;
+gap: 48px;
+width: 1152px;
+height: 363px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Description */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 0px;
+gap: 10px;
+width: 264px;
+height: 83px;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Interface details */
+width: 140px;
+height: 22px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 18px;
+line-height: 22px;
+/* identical to box height */
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Values below are observed in the final TV screen; they are not published design-system variables. */
+width: 264px;
+height: 51px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 14px;
+line-height: 17px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Examples */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 24px;
+gap: 18px;
+width: 840px;
+height: 315px;
+background: #F5F5F5;
+border-radius: 13px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* LAYOUT & COMPONENTS */
+width: 164px;
+height: 15px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 12px;
+line-height: 15px;
+/* identical to box height */
+letter-spacing: 0.8px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Canvas */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;
+/* Canvas */
+width: 155px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 1920 × 1080 TV · 390 × 844 Android */
+width: 621px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* TV safe inset */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* TV safe inset */
+width: 155px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 96 px horizontal page margin */
+width: 621px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Channel cards */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 3;
+align-self: stretch;
+flex-grow: 0;
+/* Channel cards */
+width: 155px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 274 × 176 px · 16 px corner radius */
+width: 621px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Hero card */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 4;
+align-self: stretch;
+flex-grow: 0;
+/* Hero card */
+width: 155px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 1174 × 294 px · 20 px corner radius */
+width: 621px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Filter rows */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 5;
+align-self: stretch;
+flex-grow: 0;
+/* Filter rows */
+width: 155px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* 60 px tall · 12 px corner radius */
+width: 621px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Focus state */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 6;
+align-self: stretch;
+flex-grow: 0;
+/* Focus state */
+width: 155px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Lime outline on the active country row */
+width: 621px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Controls */
+/* Auto layout */
+display: flex;
+flex-direction: row;
+align-items: flex-start;
+padding: 0px;
+gap: 16px;
+width: 792px;
+height: 18px;
+/* Inside auto layout */
+flex: none;
+order: 7;
+align-self: stretch;
+flex-grow: 0;
+/* Controls */
+width: 155px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 15px;
+line-height: 18px;
+color: #151A21;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Remote-navigation guide below the grid */
+width: 621px;
+height: 18px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 15px;
+line-height: 18px;
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+flex-grow: 1;
+/* Notes */
+/* Auto layout */
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+padding: 8px 0px 0px;
+gap: 8px;
+width: 1152px;
+height: 48px;
+/* Inside auto layout */
+flex: none;
+order: 2;
+align-self: stretch;
+flex-grow: 0;
+/* REFERENCE NOTES */
+width: 113px;
+height: 15px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 500;
+font-size: 12px;
+line-height: 15px;
+/* identical to box height */
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 0;
+flex-grow: 0;
+/* Values are sampled from the current designs. The file has no local color, spacing, text or effect styles to document as published tokens. */
+width: 1152px;
+height: 17px;
+font-family: 'Inter';
+font-style: normal;
+font-weight: 400;
+font-size: 14px;
+line-height: 17px;
+/* identical to box height */
+color: #626B77;
+/* Inside auto layout */
+flex: none;
+order: 1;
+align-self: stretch;
+flex-grow: 0;

@@ -116,6 +116,7 @@ import {
 } from '../../services/stream/StreamResolver';
 import { StreamHealthService, HealthMap } from '../../services/stream/StreamHealthService';
 import { VideoErrorBoundary } from './VideoErrorBoundary';
+import BufferBar, { bufferProgress, EMPTY_BUFFER_STATS } from './BufferBar';
 import AdService from '../../services/ads/AdService';
 import AdPrefetchService from '../../services/ads/AdPrefetchService';
 
@@ -150,12 +151,22 @@ const SKIP_NOW_CODES = new Set([
 // ─── Buffer config (tuned for live TV) ───────────────────────────────────────
 
 const BUFFER_CONFIG = {
- minBufferMs: 10000,
-  maxBufferMs: 20000,
+  minBufferMs: 15000,
+  maxBufferMs: 40000,
   bufferForPlaybackMs: 2500,
-  bufferForPlaybackAfterRebufferMs: 3000,
+  bufferForPlaybackAfterRebufferMs: 5000,
   backBufferDurationMs: 0,
-  cacheSizeMb: 100,
+  // NOTE: must be `cacheSizeMB` (capital MB) — the native parser ignores
+  // `cacheSizeMb`, which silently disabled the disk cache entirely.
+  cacheSizeMB: 100,
+  // Keep a small cushion behind the live edge so momentary network jitter
+  // is absorbed by ExoPlayer's speed control instead of causing a rebuffer
+  // or an EXO_BEHIND_LIVE_WINDOW (21002) chase back to the edge.
+  live: {
+    minOffsetMs: 2000,
+    targetOffsetMs: 6000,
+    maxOffsetMs: 15000,
+  },
 } as const;
 
 const ACCEPT_HEADER =
@@ -191,6 +202,11 @@ const AD_ERROR_EVENTS = new Set(['AD_ERROR', 'ERROR']);
 // was written to fix).
 type AdEventHandler = NonNullable<React.ComponentProps<typeof Video>['onReceiveAdEvent']>;
 type AdEvent = Parameters<AdEventHandler>[0];
+
+// Same trick for onProgress — gives { currentTime, playableDuration,
+// seekableDuration } (+ currentPlaybackTime on Android, untyped).
+type ProgressHandler = NonNullable<React.ComponentProps<typeof Video>['onProgress']>;
+type ProgressEvent = Parameters<ProgressHandler>[0];
 
 // Same idea for the `source` prop — lets TS validate the `ad: { type: 'csai', adTagUrl }`
 // shape against your actual installed version instead of a guessed shape.
@@ -359,6 +375,12 @@ interface Props {
   playback?: PlaybackRequest;
   /** Picture shape. Changing it does not reconnect the stream. */
   aspectMode?: AspectMode;
+  /**
+   * Built-in downloaded-buffer bar at the bottom of the video (default true).
+   * Screens with their own chrome (AdvancedUI) pass false and render
+   * <BufferBar/> inside their overlay instead.
+   */
+  showBufferBar?: boolean;
 }
 
 // ─── Inner player ─────────────────────────────────────────────────────────────
@@ -370,6 +392,7 @@ const VideoPlayerInner: React.FC<Props> = ({
   onFullscreenDismiss,
   playback,
   aspectMode = 'fit',
+  showBufferBar = true,
 }) => {
 
   const [stream,           setStream]           = useState<ResolvedStream | null>(null);
@@ -443,6 +466,10 @@ const VideoPlayerInner: React.FC<Props> = ({
   // recognize it's been superseded and bail out instead of clobbering newer
   // state.
   const loadGenRef      = useRef(0);
+
+  // Largest "buffered ahead" seen since the channel loaded — fallback scale
+  // for live streams whose seekable window duration ExoPlayer doesn't report.
+  const maxAheadRef     = useRef(0);
 
   // Server index the UI has asked for, and the index this player has already
   // applied. Channel load always starts at source 0; a later request switches
@@ -668,6 +695,7 @@ const VideoPlayerInner: React.FC<Props> = ({
     sourceIndexRef.current       = 0;
     triedInCycleRef.current      = 0;
     healthRef.current            = {};
+    maxAheadRef.current          = 0;
 
     sortedUrlsRef.current   = ch.streamUrls ?? [];
     totalSourcesRef.current = sortedUrlsRef.current.length;
@@ -676,6 +704,7 @@ const VideoPlayerInner: React.FC<Props> = ({
     setStream(null);
     setSpinner(RESOLVING);
     setStreamRestartKey(0);
+    bufferProgress.set(EMPTY_BUFFER_STATS);
 
     console.log(`[VideoPlayer] ── "${ch.name}" | ${totalSourcesRef.current} source(s)`);
 
@@ -855,6 +884,7 @@ const VideoPlayerInner: React.FC<Props> = ({
         console.log('[VideoPlayer] 🅰️ Ad break started:', type);
         setMode('ad');
         setSpinner(HIDDEN); // IMA renders its own ad UI/controls
+        bufferProgress.set(EMPTY_BUFFER_STATS); // hide the buffer bar during ads
       }
       return;
     }
@@ -994,6 +1024,44 @@ const VideoPlayerInner: React.FC<Props> = ({
     startStallWatchdog();
   }, [clearStallTimer, startStallWatchdog]);
 
+  // ── Buffer/download progress → BufferBar store ────────────────────────────
+  //
+  // onProgress fires ~2×/sec. On Android (ExoPlayer):
+  //   currentTime       = playhead position (s)
+  //   playableDuration  = end of the downloaded/buffered range (s)
+  //   seekableDuration  = total seekable window — for live HLS this is the
+  //                       sliding DVR window length, so fractions stay 0..1
+  //                       and the green "downloaded" region tracks new
+  //                       segments as they arrive.
+  // Everything is published to the module-level store — no setState here, so
+  // the player never re-renders for progress ticks.
+
+  const handleProgress = useCallback<ProgressHandler>((e: ProgressEvent) => {
+    if (cancelledRef.current || modeRef.current === 'ad') return;
+
+    const { currentTime, playableDuration, seekableDuration } = e;
+    const aheadSec = Math.max(0, playableDuration - currentTime);
+
+    let played = 0;
+    let buffered = 0;
+
+    if (Number.isFinite(seekableDuration) && seekableDuration > 0) {
+      played = Math.min(1, Math.max(0, currentTime / seekableDuration));
+      buffered = Math.min(1, Math.max(0, playableDuration / seekableDuration));
+    } else {
+      // Live stream whose window duration ExoPlayer doesn't report — no real
+      // fractions exist, so normalize the downloaded-ahead amount against the
+      // largest buffer seen since load. The dot sits just left of the live
+      // edge and the green region grows leftward as more data arrives.
+      maxAheadRef.current = Math.max(maxAheadRef.current, aheadSec);
+      const rel = maxAheadRef.current > 0 ? aheadSec / maxAheadRef.current : 0;
+      played = Math.max(0, 1 - rel);
+      buffered = 1;
+    }
+
+    bufferProgress.set({ played, buffered, aheadSec, visible: true });
+  }, []);
+
   // Live channels don't have a natural end. If this fires while playing
   // content it likely means the underlying stream terminated — let the
   // normal reconnect path handle it. Ad-break completion is handled
@@ -1099,7 +1167,15 @@ const VideoPlayerInner: React.FC<Props> = ({
   // "Property 'type' is missing" TS error.
   const videoSource = useMemo<VideoSourceProp>(() => {
     if (!stream) return undefined;
-    const base = { uri: stream.url, type: stream.type, headers: sourceHeaders };
+    // bufferConfig + minLoadRetryCount live on the source object — the
+    // top-level props are deprecated in react-native-video v6.
+    const base = {
+      uri: stream.url,
+      type: stream.type,
+      headers: sourceHeaders,
+      bufferConfig: BUFFER_CONFIG,
+      minLoadRetryCount: 3,
+    };
     return adTagUrl ? { ...base, ad: { type: 'csai' as const, adTagUrl } } : base;
   }, [stream, sourceHeaders, adTagUrl]);
 
@@ -1163,7 +1239,9 @@ const VideoPlayerInner: React.FC<Props> = ({
   onReceiveAdEvent={handleAdEvent}
   style={videoBoxStyle}
   resizeMode={resizeModeFor(effectiveAspect)}
-  bufferConfig={BUFFER_CONFIG}
+  // Let ExoPlayer retry transient network drops internally instead of
+  // surfacing them as fatal errors that trigger a full source failover.
+  disableDisconnectError
   paused={!appActive || paused}
   muted={!!playback?.muted}
  selectedAudioTrack={{ type: SelectedTrackType.SYSTEM }}
@@ -1172,14 +1250,15 @@ selectedTextTrack={{ type: SelectedTrackType.DISABLED }}
   playInBackground={false}
   playWhenInactive={false}
   ignoreSilentSwitch="ignore"
-  minLoadRetryCount={3}
-  automaticallyWaitsToMinimizeStalling={false}
+  automaticallyWaitsToMinimizeStalling={true}
   reportBandwidth={true}
+  progressUpdateInterval={500}
   onLoadStart={handleLoadStart}
   onLoad={handleLoad}
   onReadyForDisplay={handleReadyForDisplay}
   onError={handleError}
   onBuffer={handleBuffer}
+  onProgress={handleProgress}
   onEnd={handleEnd}
   focusable={false}
   viewType={ViewType.TEXTURE}
@@ -1187,6 +1266,13 @@ selectedTextTrack={{ type: SelectedTrackType.DISABLED }}
   {...(Platform.isTV ? { isTVSelectable: false } : {})}
 />
         </View>
+      )}
+
+      {/* Downloaded-buffer bar (live HLS). Hidden during ads; screens with
+          their own chrome pass showBufferBar={false} and mount <BufferBar/>
+          inside their overlay instead. */}
+      {showBufferBar && mode !== 'ad' && (
+        <BufferBar style={styles.bufferBar} showLabels />
       )}
 
       {mode === 'ad' && !spinner.visible && (
@@ -1241,6 +1327,7 @@ const VideoPlayer: React.FC<Props> = ({
   onFullscreenDismiss,
   playback,
   aspectMode,
+  showBufferBar,
 }) => {
   const [boundaryKey, setBoundaryKey] = useState(0);
   return (
@@ -1256,6 +1343,7 @@ const VideoPlayer: React.FC<Props> = ({
         onFullscreenDismiss={onFullscreenDismiss}
         playback={playback}
         aspectMode={aspectMode}
+        showBufferBar={showBufferBar}
       />
     </VideoErrorBoundary>
   );
@@ -1312,6 +1400,14 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   aspectToastText: { color: '#fff', fontSize: 13, fontWeight: '600', letterSpacing: 0.4 },
+  // Built-in downloaded-buffer bar — thin line pinned to the bottom edge.
+  bufferBar: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: 8,
+    height: 5,
+  },
 });
 
 export default VideoPlayer;

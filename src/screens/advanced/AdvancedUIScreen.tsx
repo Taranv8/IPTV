@@ -71,6 +71,7 @@ import VideoPlayer, {
   nextAspectMode,
   PlaybackRequest,
 } from '../../components/player/VideoPlayer';
+import BufferBar from '../../components/player/BufferBar';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useOrientation } from '../../hooks/useOrientation';
 import { Channel } from '../../types/channel';
@@ -1624,6 +1625,14 @@ const makeTvPlayer = (S: number) => {
       alignItems: 'center', justifyContent: 'center',
     },
     liveEdge: { marginLeft: p(4), fontSize: p(20), lineHeight: p(24), fontWeight: '500', color: C.lime },
+    // Downloaded-buffer bar — sits below the transport row, above scrimBottom.
+    bufferTrack: {
+      position: 'absolute',
+      left: p(96),
+      right: p(96),
+      bottom: p(30),
+      height: p(6),
+    },
     shortcuts: { flexDirection: 'row', alignItems: 'center', gap: p(16) },
     shortcut: {
       height: p(63), borderRadius: p(14), backgroundColor: '#172432',
@@ -1741,6 +1750,7 @@ const TvPlayerChrome = React.memo(function TvPlayerChrome({
       <View pointerEvents="none" style={st.scrimTop} />
       <View pointerEvents="none" style={st.scrimBottom} />
       {settingsOpen && <View pointerEvents="none" style={st.dim} />}
+      {!settingsOpen && <BufferBar style={st.bufferTrack} />}
 
       <View style={st.topBar}>
         <View style={st.identity}>
@@ -2166,6 +2176,7 @@ const PhoneVideoChrome = React.memo(function PhoneVideoChrome({
             <Pressable onPress={onToggleMute} hitSlop={8} accessibilityRole="button" accessibilityLabel={muted ? 'Unmute' : 'Mute'}>
               <Icon name={muted ? 'volume-off' : 'volume-high'} size={20} color="#F5F7FB" />
             </Pressable>
+            <BufferBar style={pp.bufferInline} />
             <View style={pp.screenControls}>
               <Pressable onPress={onToggleCc} hitSlop={8} accessibilityRole="button" accessibilityLabel="Subtitles">
                 <Text style={[pp.cc, ccOn && { color: C.lime }]}>CC</Text>
@@ -2279,6 +2290,13 @@ const pp = StyleSheet.create({
   videoBar: {
     position: 'absolute', left: 16, right: 16, bottom: 8, height: 32,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+  },
+  // Downloaded-buffer bar — flexes between the mute button and screen controls.
+  bufferInline: {
+    flex: 1,
+    height: 6,
+    alignSelf: 'center',
+    marginHorizontal: 12,
   },
   screenControls: { flexDirection: 'row', alignItems: 'center', gap: 18 },
   cc: { color: '#F5F7FB', fontSize: 12, lineHeight: 15, fontWeight: '700' },
@@ -2680,6 +2698,7 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             onFullscreenDismiss={exitFullscreen}
             aspectMode={aspectMode}
             playback={playbackReq}
+            showBufferBar={false}
           />
 
           {(fullscreenActive || isTV) && (
@@ -2804,6 +2823,14 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
                 </View>
               )}
             </View>
+          )}
+
+          {fullscreenActive && chromeSettled && !settingsOpen && (
+            <BufferBar style={fsStyles.bufferBar} />
+          )}
+
+          {isTV && playingChannel && !(showControls || settingsOpen) && (
+            <BufferBar style={styles.bufferIdleTv} />
           )}
 
           {isTV && tvPlayer && playingChannel && (showControls || settingsOpen) && (
@@ -2988,6 +3015,15 @@ const styles = StyleSheet.create({
   emptyState: { alignItems: 'center', paddingVertical: 48, gap: 10 },
   emptyTitle:    { fontSize: 15, color: '#64748b', fontWeight: '700' },
   emptySubtitle: { fontSize: 12, color: '#475569', textAlign: 'center', paddingHorizontal: 20 },
+
+  // Slim downloaded-buffer line shown on TV while the chrome is auto-hidden.
+  bufferIdleTv: {
+    position: 'absolute',
+    left: '20%',
+    right: '20%',
+    bottom: 14,
+    height: 4,
+  },
 });
 
 // ─── Fullscreen chrome styles (UNCHANGED) ─────────────────────────────────────
@@ -3066,6 +3102,15 @@ const fsStyles = StyleSheet.create({
     borderColor: '#3b82f6',
   },
   hdText: { color: '#93c5fd', fontSize: 7, fontWeight: '900', letterSpacing: 0.5 },
+
+  // Downloaded-buffer bar — pinned to the bottom edge of fullscreen video.
+  bufferBar: {
+    position: 'absolute',
+    left: 36,
+    right: 36,
+    bottom: 16,
+    height: 5,
+  },
 
   settleCover: {
     ...StyleSheet.absoluteFillObject,
