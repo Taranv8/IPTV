@@ -152,8 +152,8 @@ export function detectStreamType(url: string): StreamType | null {
   return null;
 }
 
-function typeFromContentType(ct: string | undefined): StreamType | null {
-  if (!ct) return null;
+function typeFromContentType(ct: unknown): StreamType | null {
+  if (typeof ct !== 'string' || !ct) return null;
   const s = ct.toLowerCase();
   if (s.includes('mpegurl') || s.includes('m3u8'))     return 'm3u8';
   if (s.includes('dash+xml') || s.includes('/mpd'))    return 'mpd';

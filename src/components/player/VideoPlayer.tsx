@@ -104,7 +104,7 @@ import {
   AppState,
   AppStateStatus,
 } from 'react-native';
-import Video, { OnLoadData, DRMType, ViewType } from 'react-native-video';
+import Video, { OnLoadData, DRMType, ViewType, SelectedTrackType } from 'react-native-video';
 import { Channel } from '../../types/channel';
 import {
   StreamResolver,
@@ -1164,7 +1164,10 @@ const VideoPlayerInner: React.FC<Props> = ({
   style={videoBoxStyle}
   resizeMode={resizeModeFor(effectiveAspect)}
   bufferConfig={BUFFER_CONFIG}
-  paused={!appActive || paused}  
+  paused={!appActive || paused}
+  muted={!!playback?.muted}
+ selectedAudioTrack={{ type: SelectedTrackType.SYSTEM }}
+selectedTextTrack={{ type: SelectedTrackType.DISABLED }}
   repeat={false}
   playInBackground={false}
   playWhenInactive={false}
