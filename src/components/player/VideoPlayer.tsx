@@ -122,7 +122,11 @@ import AdPrefetchService from '../../services/ads/AdPrefetchService';
 
 // ─── Timing constants ─────────────────────────────────────────────────────────
 
-const STALL_TIMEOUT_MS     =  20000;
+const STALL_DEGRADE_MS     =  5_000;   // stage 1: cap to lowest quality
+const STALL_RESTART_MS     = 12_000;   // stage 2: re-request same source
+const STALL_TIMEOUT_MS     = 20_000;   // stage 3: give up, next source
+const STARTUP_TIMEOUT_MS   = 15_000;   // never reached first frame → next source
+const QUALITY_RECOVER_MS   = 90_000;   // lift the quality cap after this long
 const RETRY_DELAY_MS       =  2_000;
 const INTER_CYCLE_DELAY_MS =  6_000;
 
@@ -138,6 +142,7 @@ const MAX_HARD_RESTARTS = 1;
 // ─── ExoPlayer error codes ────────────────────────────────────────────────────
 
 const EXO_BEHIND_LIVE_WINDOW    = 21002;
+const EXO_NETWORK_FAILED        = 22001;
 const EXO_BAD_HTTP_STATUS       = 22004;
 const EXO_MANIFEST_MALFORMED    = 23002;
 const EXO_CONTAINER_UNSUPPORTED = 23003;
@@ -152,21 +157,16 @@ const SKIP_NOW_CODES = new Set([
 
 const BUFFER_CONFIG = {
   minBufferMs: 15000,
-  maxBufferMs: 40000,
+  maxBufferMs: 50000,
   bufferForPlaybackMs: 2500,
-  bufferForPlaybackAfterRebufferMs: 5000,
+  bufferForPlaybackAfterRebufferMs: 2500,
   backBufferDurationMs: 0,
-  // NOTE: must be `cacheSizeMB` (capital MB) — the native parser ignores
-  // `cacheSizeMb`, which silently disabled the disk cache entirely.
-  cacheSizeMB: 100,
-  // Keep a small cushion behind the live edge so momentary network jitter
-  // is absorbed by ExoPlayer's speed control instead of causing a rebuffer
-  // or an EXO_BEHIND_LIVE_WINDOW (21002) chase back to the edge.
-  live: {
-    minOffsetMs: 2000,
-    targetOffsetMs: 6000,
-    maxOffsetMs: 15000,
-  },
+  cacheSizeMB: 0,
+  // Android only: play further behind the live edge and don't speed up to
+  // chase it. Gives the player more already-published segments to survive
+  // a missed playlist refresh. If this doesn't typecheck on your
+  // react-native-video version, delete the line; nothing depends on it.
+  live: { targetOffsetMs: 15000, minPlaybackSpeed: 1.0, maxPlaybackSpeed: 1.0 },
 } as const;
 
 const ACCEPT_HEADER =
@@ -200,6 +200,11 @@ const AD_ERROR_EVENTS = new Set(['AD_ERROR', 'ERROR']);
 // always matches whatever event union your installed react-native-video
 // version actually exposes (it varies by version — see the TS errors this
 // was written to fix).
+// Stable prop objects — inline literals would create a new object identity
+// on every render and trigger needless native prop updates.
+const AUDIO_TRACK_SYSTEM = { type: SelectedTrackType.SYSTEM } as const;
+const TEXT_TRACK_DISABLED = { type: SelectedTrackType.DISABLED } as const;
+
 type AdEventHandler = NonNullable<React.ComponentProps<typeof Video>['onReceiveAdEvent']>;
 type AdEvent = Parameters<AdEventHandler>[0];
 
@@ -399,7 +404,8 @@ const VideoPlayerInner: React.FC<Props> = ({
   const [spinner,          setSpinner]          = useState<SpinnerStatus>(RESOLVING);
   const [containerReady,   setContainerReady]   = useState(false);
   const [streamRestartKey, setStreamRestartKey] = useState(0);
-
+  // 0 = no cap (ExoPlayer's own adaptive switching). >0 = bits/sec ceiling.
+  const [maxBitRate, setMaxBitRate] = useState(0);
   // Container size — needed to draw a forced 16:9 / 4:3 box.
   const [box, setBox] = useState({ w: 0, h: 0 });
 
@@ -438,8 +444,14 @@ const VideoPlayerInner: React.FC<Props> = ({
 
   const videoRef      = useRef<any>(null);
   const cancelledRef  = useRef(false);
-  const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stallTimersRef   = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const recoverTimerRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cappedRef        = useRef(false);
+  const videoTracksRef   = useRef<{ index: number; bitrate?: number; height?: number }[]>([]);
+  const rebufferTimesRef = useRef<number[]>([]);
+  const pausedRef        = useRef(paused);
+  pausedRef.current      = paused;
+    const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasLoadedOnce = useRef(false);
 
   // Source round-robin (content only)
@@ -511,8 +523,9 @@ const VideoPlayerInner: React.FC<Props> = ({
 
   // ── Timer helpers ─────────────────────────────────────────────────────────
 
-  const clearStallTimer = useCallback(() => {
-    if (stallTimerRef.current) { clearTimeout(stallTimerRef.current); stallTimerRef.current = null; }
+   const clearStallTimer = useCallback(() => {
+    stallTimersRef.current.forEach(clearTimeout);
+    stallTimersRef.current = [];
   }, []);
 
   const clearRetryTimer = useCallback(() => {
@@ -539,7 +552,34 @@ const VideoPlayerInner: React.FC<Props> = ({
       scheduleRetryRef.current();
     }
   }, []);
+  // ── Quality cap ───────────────────────────────────────────────────────────
+  // ExoPlayer already adapts to bandwidth on its own. This is the fast path
+  // for when it's too slow to react: pin to the lowest variant, then let it
+  // try higher again after QUALITY_RECOVER_MS. No remount, no reconnect.
 
+  const handleVideoTracks = useCallback((e: any) => {
+    const tracks = (e?.videoTracks ?? []) as { index: number; bitrate?: number; height?: number }[];
+    videoTracksRef.current = tracks;
+    console.log(
+      `[VideoPlayer] 🎞️ ${tracks.length} video track(s): ` +
+      tracks.map(t => `${t.height ?? '?'}p@${Math.round((t.bitrate ?? 0) / 1000)}k`).join(', '),
+    );
+  }, []);
+
+  const degradeQuality = useCallback((why: string) => {
+    const tracks = videoTracksRef.current.filter(t => (t.bitrate ?? 0) > 0);
+    if (cappedRef.current || tracks.length < 2) return; // nothing lower to switch to
+    const lowest = Math.min(...tracks.map(t => t.bitrate as number));
+    cappedRef.current = true;
+    console.log(`[VideoPlayer] 📉 ${why} → capping to lowest quality (${lowest}bps)`);
+    setMaxBitRate(lowest);
+    if (recoverTimerRef.current) clearTimeout(recoverTimerRef.current);
+    recoverTimerRef.current = setTimeout(() => {
+      console.log('[VideoPlayer] 📈 Lifting quality cap');
+      cappedRef.current = false;
+      setMaxBitRate(0);
+    }, QUALITY_RECOVER_MS);
+  }, []);
   // ── Source advance (content only) ─────────────────────────────────────────
 
   const advanceSource = useCallback((): { url: string; entry: any } | null => {
@@ -633,22 +673,32 @@ const VideoPlayerInner: React.FC<Props> = ({
     currentEntryRef.current = null;
     clearAllTimers();
 
-    const next = advanceSource();
+       const urls = sortedUrlsRef.current.length
+      ? sortedUrlsRef.current
+      : (channelRef.current.streamUrls ?? []);
+    totalSourcesRef.current = urls.length;
 
-    if (!next) {
+    if (urls.length === 0) {
       setSpinner(errorStatus('No sources available', 'No stream sources configured for this channel'));
       return;
     }
 
-    const allSourcesTried = triedInCycleRef.current >= totalSourcesRef.current;
-    if (allSourcesTried && !skipNow) {
+    // Check BEFORE advancing: if every source already had its turn this
+    // cycle, wait, then start a fresh cycle (which really loads a source).
+    if (triedInCycleRef.current >= urls.length) {
       const secs = INTER_CYCLE_DELAY_MS / 1_000;
-      console.warn(`[VideoPlayer] All ${totalSourcesRef.current} sources failed — waiting ${secs}s`);
+      console.warn(`[VideoPlayer] All ${urls.length} sources failed — waiting ${secs}s`);
       setSpinner(errorStatus(`All sources failed — retrying in ${secs}s…`, ''));
       triedInCycleRef.current = 0;
       retryTimerRef.current   = setTimeout(() => {
         if (!cancelledRef.current) reconnectRef.current();
       }, INTER_CYCLE_DELAY_MS);
+      return;
+    }
+
+    const next = advanceSource();
+    if (!next) {
+      setSpinner(errorStatus('No sources available', 'No stream sources configured for this channel'));
       return;
     }
 
@@ -659,8 +709,10 @@ const VideoPlayerInner: React.FC<Props> = ({
 
     currentEntryRef.current = next.entry ?? next.url;
     const resolved = buildStreamDirect(next.entry ?? next.url);
-    console.log(`[VideoPlayer] ⚡ Direct → ${resolved.type}: ${resolved.url}`);
+      console.log(`[VideoPlayer] ⚡ Direct → ${resolved.type}: ${resolved.url}`);
+    setAdTagUrl(undefined);               // a recovery reconnect must never carry an ad
     setStream({ ...resolved });
+    setStreamRestartKey(k => k + 1);      // force a fresh <Video> even for the same URL
   }, [advanceSource, buildStreamDirect, clearAllTimers]);
 
   useEffect(() => { reconnectRef.current = reconnect; }, [reconnect]);
@@ -821,7 +873,6 @@ const VideoPlayerInner: React.FC<Props> = ({
   // no interruption on uncertainty.
   const scheduleSettleAdCheck = useCallback(() => {
     clearSettleTimer();
-
     // Start warming this now — runs alongside the settle delay below, so
     // by the time the timer fires we usually already know the answer.
     if (AdService.shouldPlayOnChannelChange()) {
@@ -889,6 +940,15 @@ const VideoPlayerInner: React.FC<Props> = ({
       return;
     }
 
+      // Ad failed before it ever started (no fill / timeout / bad creative):
+    // drop the tag so nothing later re-requests it, and count it for cooldown.
+    if (AD_ERROR_EVENTS.has(type) && modeRef.current !== 'ad') {
+      console.warn('[VideoPlayer] ❌ Ad error before start — dropping ad tag:', type);
+      AdService.markAdShown();
+      setAdTagUrl(undefined);
+      return;
+    }
+
     if (AD_END_EVENTS.has(type) || AD_ERROR_EVENTS.has(type)) {
       if (modeRef.current !== 'ad') return; // already resumed — ignore duplicate events
       console.log('[VideoPlayer]', AD_ERROR_EVENTS.has(type) ? '❌ Ad error:' : '✅ Ad break ended:', type);
@@ -914,24 +974,36 @@ const VideoPlayerInner: React.FC<Props> = ({
 
   // ── Stall watchdog (content only — IMA manages its own ad timeouts) ──────
 
+    // Escalates instead of waiting 20s for one big hammer:
+  //   5s  → drop to lowest quality (cheap, no reconnect)
+  //   12s → hard restart same source (fresh playlist / token)
+  //   20s → give up on this source, move to the next
   const startStallWatchdog = useCallback(() => {
     if (!hasLoadedOnce.current) return;
-    clearStallTimer();
-    stallTimerRef.current = setTimeout(() => {
-      if (cancelledRef.current || modeRef.current === 'ad') return;
+    if (stallTimersRef.current.length > 0) return; // already escalating
 
+    const at = (ms: number, fn: () => void) => {
+      stallTimersRef.current.push(setTimeout(() => {
+        if (cancelledRef.current || modeRef.current === 'ad') return;
+        fn();
+      }, ms));
+    };
+
+    at(STALL_DEGRADE_MS, () => degradeQuality('stalled'));
+
+    at(STALL_RESTART_MS, () => {
+      if (hardRestartCountRef.current < MAX_HARD_RESTARTS) hardRestartStream();
+    });
+
+    at(STALL_TIMEOUT_MS, () => {
       const stalledUrl = streamRef.current?.url ?? '';
-      const ch         = channelRef.current;
       console.warn(`[VideoPlayer] ⚠️ Stall ${STALL_TIMEOUT_MS / 1_000}s — switching source`);
-
       if (stalledUrl) {
-        StreamHealthService.report(ch.id, stalledUrl, 'stall', STALL_TIMEOUT_MS);
+        StreamHealthService.report(channelRef.current.id, stalledUrl, 'stall', STALL_TIMEOUT_MS);
       }
-
       reconnectRef.current(false);
-    }, STALL_TIMEOUT_MS);
-  }, [clearStallTimer]);
-
+    });
+  }, [degradeQuality, hardRestartStream]);
   // ── Initial load / channel change ─────────────────────────────────────────
 
   useEffect(() => {
@@ -951,6 +1023,12 @@ const VideoPlayerInner: React.FC<Props> = ({
     // content is actually ready).
     setAdTagUrl(undefined);
     pendingSettleCheckRef.current = true;
+        cappedRef.current = false;
+    setMaxBitRate(0);
+    videoTracksRef.current = [];
+    rebufferTimesRef.current = [];
+    if (recoverTimerRef.current) { clearTimeout(recoverTimerRef.current); recoverTimerRef.current = null; }
+
     appliedServerRef.current = 0;
     audioKeyRef.current = '';
     textKeyRef.current = '';
@@ -962,6 +1040,7 @@ const VideoPlayerInner: React.FC<Props> = ({
     return () => {
       cancelledRef.current  = true;
       hasLoadedOnce.current = false;
+            if (recoverTimerRef.current) clearTimeout(recoverTimerRef.current);
       clearAllTimers();
       clearSettleTimer();
     };
@@ -976,7 +1055,19 @@ const VideoPlayerInner: React.FC<Props> = ({
     appliedServerRef.current = idx;
     applyServerRef.current(idx);
   }, [playback?.serverIndex]);
-
+  // A source that never produces a first frame (no error, no video) must
+  // not hang forever — move on to the next one.
+  useEffect(() => {
+    if (!stream) return;
+    const t = setTimeout(() => {
+      if (cancelledRef.current || hasLoadedOnce.current) return;
+      if (modeRef.current === 'ad' || pausedRef.current || !appActiveRef.current) return;
+      console.warn(`[VideoPlayer] ⏱️ No first frame after ${STARTUP_TIMEOUT_MS / 1_000}s — switching source`);
+      StreamHealthService.report(channelRef.current.id, stream.url, 'stall', STARTUP_TIMEOUT_MS);
+      reconnectRef.current(false);
+    }, STARTUP_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, [stream, streamRestartKey]);
   // ── ExoPlayer callbacks ───────────────────────────────────────────────────
 
   const handleLoadStart = useCallback(() => {
@@ -1021,8 +1112,15 @@ const VideoPlayerInner: React.FC<Props> = ({
       return;
     }
     setSpinner(BUFFERING);
+
+    // Two rebuffers within 30s → don't wait for a long stall, drop quality now.
+    if (hasLoadedOnce.current) {
+      const now = Date.now();
+      rebufferTimesRef.current = [...rebufferTimesRef.current.filter(t => now - t < 30_000), now];
+      if (rebufferTimesRef.current.length >= 2) degradeQuality('repeated rebuffering');
+    }
     startStallWatchdog();
-  }, [clearStallTimer, startStallWatchdog]);
+  }, [clearStallTimer, startStallWatchdog, degradeQuality]);
 
   // ── Buffer/download progress → BufferBar store ────────────────────────────
   //
@@ -1106,7 +1204,7 @@ const VideoPlayerInner: React.FC<Props> = ({
 
     // ── Mid-stream 22004 → attempt hard restart first ─────────────────────
     if (
-      code === EXO_BAD_HTTP_STATUS &&
+      (code === EXO_BAD_HTTP_STATUS || code === EXO_NETWORK_FAILED) &&
       hasLoadedOnce.current &&
       hardRestartCountRef.current < MAX_HARD_RESTARTS
     ) {
@@ -1239,20 +1337,18 @@ const VideoPlayerInner: React.FC<Props> = ({
   onReceiveAdEvent={handleAdEvent}
   style={videoBoxStyle}
   resizeMode={resizeModeFor(effectiveAspect)}
-  // Let ExoPlayer retry transient network drops internally instead of
-  // surfacing them as fatal errors that trigger a full source failover.
-  disableDisconnectError
+    maxBitRate={maxBitRate}
+  onVideoTracks={handleVideoTracks}
   paused={!appActive || paused}
   muted={!!playback?.muted}
- selectedAudioTrack={{ type: SelectedTrackType.SYSTEM }}
-selectedTextTrack={{ type: SelectedTrackType.DISABLED }}
+ selectedAudioTrack={AUDIO_TRACK_SYSTEM}
+selectedTextTrack={TEXT_TRACK_DISABLED}
   repeat={false}
   playInBackground={false}
   playWhenInactive={false}
   ignoreSilentSwitch="ignore"
   automaticallyWaitsToMinimizeStalling={true}
-  reportBandwidth={true}
-  progressUpdateInterval={500}
+  progressUpdateInterval={1000}
   onLoadStart={handleLoadStart}
   onLoad={handleLoad}
   onReadyForDisplay={handleReadyForDisplay}
@@ -1261,7 +1357,8 @@ selectedTextTrack={{ type: SelectedTrackType.DISABLED }}
   onProgress={handleProgress}
   onEnd={handleEnd}
   focusable={false}
-  viewType={ViewType.TEXTURE}
+  // SurfaceView uses fewer resources than TextureView for ordinary playback.
+  viewType={ViewType.SURFACE}
   {...(drmProp ? { drm: drmProp } : {})}
   {...(Platform.isTV ? { isTVSelectable: false } : {})}
 />

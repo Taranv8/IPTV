@@ -420,10 +420,10 @@ drm = { type: streamEntry.licenseType, licenseServer: lk };
       return { url, type: 'm3u8', userAgent };
     }
 
-    if (body.includes('#EXT-X-STREAM-INF')) {
-      const extracted = StreamResolver._parseMasterPlaylist(body, finalUrl || url);
-      if (extracted) return { ...extracted, userAgent };
-    }
+  if (body.includes('#EXT-X-STREAM-INF')) {
+  // Hand the master playlist to ExoPlayer so it can do adaptive bitrate.
+  return { url: finalUrl || url, type: 'm3u8', userAgent };
+}
 
     if (body.includes('<MPD') || body.includes('urn:mpeg:dash')) {
       const extracted = StreamResolver._parseMpd(body, finalUrl || url);

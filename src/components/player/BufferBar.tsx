@@ -6,26 +6,23 @@
 // onProgress tick (~2 Hz). The bar is a pure view subscribed via
 // useSyncExternalStore, so progress updates re-render ONLY this bar.
 //
-// Layers (bottom → top), using the app theme:
-//   • scrim      — deep navy edge so the bar stays readable on bright video
-//   • track      — faint off-white, the full seekable window
-//   • buffered   — soft lime, downloaded data
-//   • played     — solid lime, content already watched
-//   • knob       — lime dot with navy ring and soft glow (playhead)
-//   • labels     — optional "LIVE" chip and seconds buffered (showLabels)
+// Segmented design, using the app theme, left → right:
+//   • played   — solid lime
+//   • handle   — round lime dot marking the playhead, with a clear gap on
+//                both sides
+//   • buffered — soft lime, downloaded but not yet played
+//   • track    — faint off-white, the rest of the window
+//   • labels   — optional LIVE badge and seconds buffered (showLabels)
 //
-// Movement is animated with the native driver, so it glides between the 2 Hz
-// updates without extra work on the JS thread.
+// No tweening: the bar steps once per progress tick, snapped to whole pixels.
 //
 // Non-interactive by design: live IPTV channels are not seekable in this app.
 // pointerEvents="none" so it never steals touches or TV remote focus.
 
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import {
   View,
   Text,
-  Animated,
-  Easing,
   StyleSheet,
   StyleProp,
   ViewStyle,
@@ -75,16 +72,14 @@ const THEME = {
   canvas:        '#090C12',
   lime:          '#C4F565',
   textPrimary:   '#F5F7FB',
-  textSecondary: '#95A2B7',
-  scrim:         'rgba(9,12,18,0.60)',
-  track:         'rgba(245,247,251,0.18)',
-  buffered:      'rgba(196,245,101,0.38)',
-  glow:          'rgba(196,245,101,0.24)',
+  plate:         'rgba(9,12,18,0.72)',
+  track:         'rgba(245,247,251,0.22)',
+  buffered:      'rgba(196,245,101,0.45)',
 } as const;
 
-const KNOB = 14;
-const GLOW = 22;
-const TICK_MS = 500; // matches the onProgress cadence
+const HANDLE_W = 14;
+const HANDLE_H = 14;
+const GAP = 2; // clear space either side of the handle
 
 const clamp01 = (n: number) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
 
@@ -93,7 +88,7 @@ const clamp01 = (n: number) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n))
 interface Props {
   /** Positioning only — the bar's thickness comes from this style's height. */
   style?: StyleProp<ViewStyle>;
-  /** Show the LIVE chip and buffered seconds above the bar. */
+  /** Show the LIVE badge and buffered seconds above the bar. */
   showLabels?: boolean;
 }
 
@@ -101,94 +96,45 @@ export const BufferBar: React.FC<Props> = ({ style, showLabels = false }) => {
   const stats = useSyncExternalStore(bufferProgress.subscribe, bufferProgress.get);
   const [width, setWidth] = useState(0);
 
-  const playedAnim   = useRef(new Animated.Value(0)).current;
-  const bufferedAnim = useRef(new Animated.Value(0)).current;
-  const primed       = useRef(false);
-
-  const played   = clamp01(stats.played);
-  const buffered = Math.max(clamp01(stats.buffered), played);
-
-  useEffect(() => {
-    if (!stats.visible) { primed.current = false; return; }
-
-    // First value after a channel change or ad: jump, don't sweep from zero.
-    if (!primed.current) {
-      primed.current = true;
-      playedAnim.setValue(played);
-      bufferedAnim.setValue(buffered);
-      return;
-    }
-
-    const glide = (value: Animated.Value, toValue: number) =>
-      Animated.timing(value, {
-        toValue,
-        duration: TICK_MS,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      });
-
-    const anim = Animated.parallel([
-      glide(playedAnim, played),
-      glide(bufferedAnim, buffered),
-    ]);
-    anim.start();
-    return () => anim.stop();
-  }, [stats.visible, played, buffered, playedAnim, bufferedAnim]);
-
   if (!stats.visible) return null;
 
   const onLayout = (e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width);
 
-  // Fills are full width and slid in from the left, so their ends stay round.
-  const slide = (value: Animated.Value) =>
-    value.interpolate({ inputRange: [0, 1], outputRange: [-width, 0] });
+  const played   = clamp01(stats.played);
+  const buffered = Math.max(clamp01(stats.buffered), played);
 
-  const knobX = playedAnim.interpolate({ inputRange: [0, 1], outputRange: [0, width] });
+  // Whole pixels keep the edges sharp. The handle always stays inside the bar.
+  const half    = HANDLE_W / 2;
+  const x       = Math.round(Math.min(Math.max(played * width, half), Math.max(width - half, half)));
+  const leftW   = Math.max(0, x - half - GAP);
+  const rightX  = x + half + GAP;
+  const rightW  = Math.max(0, width - rightX);
+  const loadedW = Math.min(rightW, Math.max(0, Math.round(buffered * width) - rightX));
+
   const aheadSec = Math.floor(stats.aheadSec);
 
   return (
     <View style={[styles.root, style]} onLayout={onLayout} pointerEvents="none">
       {showLabels && (
         <View style={styles.labels}>
-          <View style={styles.liveChip}>
+          <View style={styles.liveBadge}>
             <View style={styles.liveDot} />
             <Text style={styles.liveText}>LIVE</Text>
           </View>
-          {aheadSec > 0 && (
-            <View style={styles.aheadChip}>
-              <Text style={styles.aheadText}>{`${aheadSec}s buffered`}</Text>
-            </View>
-          )}
+          <View style={styles.aheadBadge}>
+            <Text style={styles.aheadText}>{`${aheadSec}s buffered`}</Text>
+          </View>
         </View>
       )}
 
-      <View style={styles.scrim} />
-
-      <View style={styles.track}>
-        {width > 0 && (
-          <>
-            <Animated.View
-              style={[
-                styles.fill,
-                styles.buffered,
-                { transform: [{ translateX: slide(bufferedAnim) }] },
-              ]}
-            />
-            <Animated.View
-              style={[
-                styles.fill,
-                styles.played,
-                { transform: [{ translateX: slide(playedAnim) }] },
-              ]}
-            />
-          </>
-        )}
-      </View>
-
       {width > 0 && (
-        <Animated.View style={[styles.glow, { transform: [{ translateX: knobX }] }]}>
-          <View style={styles.knob} />
-        </Animated.View>
+        <>
+          <View style={[styles.segment, styles.played, { left: 0, width: leftW }]} />
+          <View style={[styles.segment, styles.track, { left: rightX, width: rightW }]}>
+            <View style={[styles.buffered, { width: loadedW }]} />
+          </View>
+          <View style={[styles.handle, { left: x - half }]} />
+        </>
       )}
     </View>
   );
@@ -196,50 +142,34 @@ export const BufferBar: React.FC<Props> = ({ style, showLabels = false }) => {
 
 const styles = StyleSheet.create({
   root: {
-    // Height is supplied by the parent's `style`.
+    // Height is supplied by the parent's `style`; children are absolute.
     justifyContent: 'center',
   },
-  scrim: {
+  segment: {
     position: 'absolute',
-    top: -2,
-    bottom: -2,
-    left: -2,
-    right: -2,
-    borderRadius: 999,
-    backgroundColor: THEME.scrim,
-  },
-  track: {
-    ...StyleSheet.absoluteFillObject,
-    borderRadius: 999,
+    top: 0,
+    bottom: 0,
+    borderRadius: 2,
     overflow: 'hidden',
-    backgroundColor: THEME.track,
   },
-  fill: {
-    ...StyleSheet.absoluteFillObject,
-    borderRadius: 999,
-  },
-  buffered: { backgroundColor: THEME.buffered },
   played:   { backgroundColor: THEME.lime },
-  glow: {
+  track:    { backgroundColor: THEME.track },
+  buffered: { height: '100%', backgroundColor: THEME.buffered },
+  handle: {
     position: 'absolute',
-    left: 0,
     top: '50%',
-    width: GLOW,
-    height: GLOW,
-    marginTop: -GLOW / 2,
-    marginLeft: -GLOW / 2,
-    borderRadius: GLOW / 2,
-    backgroundColor: THEME.glow,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  knob: {
-    width: KNOB,
-    height: KNOB,
-    borderRadius: KNOB / 2,
+    width: HANDLE_W,
+    height: HANDLE_H,
+    marginTop: -HANDLE_H / 2,
+    borderRadius: HANDLE_W / 2,
+    backgroundColor: THEME.lime,
     borderWidth: 2,
     borderColor: THEME.canvas,
-    backgroundColor: THEME.lime,
+    shadowColor: THEME.canvas,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.6,
+    shadowRadius: 3,
+    elevation: 3,
   },
   labels: {
     position: 'absolute',
@@ -250,36 +180,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
-  liveChip: {
+  liveBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: THEME.scrim,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: THEME.lime,
   },
   liveDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    marginRight: 6,
-    backgroundColor: THEME.lime,
+    marginRight: 5,
+    backgroundColor: THEME.canvas,
   },
   liveText: {
-    color: THEME.textPrimary,
+    color: THEME.canvas,
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.8,
   },
-  aheadChip: {
+  aheadBadge: {
     marginLeft: 'auto',
     paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: THEME.scrim,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: THEME.plate,
   },
   aheadText: {
-    color: THEME.textSecondary,
+    color: THEME.textPrimary,
     fontSize: 11,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
