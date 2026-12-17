@@ -17,11 +17,15 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import axios from 'axios';
+import { APP_CONFIG } from '../../constants/config';
 import { StreamUrl } from '../../types/channel';
 
 // ─── The one User-Agent ranapk.online accepts ────────────────────────────────
 export const VLC_USER_AGENT = 'VLC/3.0.18 LibVLC/3.0.18';
-
+// Read lazily — APP_CONFIG is mutated in place by Remote Config after startup.
+function clearKeyServerUrl(): string {
+  return `${String(APP_CONFIG.API_BASE_URL).replace(/\/+$/, '')}/clearkey`;
+}
 export const DEFAULT_STREAM_HEADERS = {
   'User-Agent':      VLC_USER_AGENT,
   'Accept':          'application/x-mpegURL, application/vnd.apple.mpegurl, audio/mpegurl, application/dash+xml, video/mp4, */*',
@@ -65,7 +69,8 @@ export type DRMConfig = ClearKeyDRM | WidevineDRM | PlayReadyDRM;
 
 export interface ResolvedStream {
   url:          string;
-  type:         StreamType;
+  /** Leave unset when the URL does not reveal a format; native playback can infer it. */
+  type?:        StreamType;
   userAgent:    string;
   /** Extra HTTP headers to pass to ExoPlayer (e.g. cookie, authorization). */
   httpHeaders?: Record<string, string>;
@@ -110,30 +115,22 @@ export function parseClearKeyString(licenseKey: string | null | undefined): Clea
     return { type: 'clearkey', licenseServer: trimmed };
   }
 
-  // ── Hex pair  "kidHex:keyHex" ──────────────────────────────────────────────
-  const colonIdx = trimmed.indexOf(':');
-  if (colonIdx <= 0 || colonIdx === trimmed.length - 1) {
-    console.warn('[StreamResolver] Malformed ClearKey licenseKey (expected "kid:key" or URL):', licenseKey);
+    // "kid:key" or "kid1:key1,kid2:key2"
+  const pairs = trimmed.split(',').map(p => p.trim()).filter(Boolean);
+  const valid = pairs.length > 0 && pairs.every(p => {
+    const [kid, key, ...rest] = p.split(':');
+    return rest.length === 0 &&
+      /^[0-9a-fA-F]{32}$/.test(kid ?? '') &&
+      /^[0-9a-fA-F]{32}$/.test(key ?? '');
+  });
+  if (!valid) {
+    console.warn('[StreamResolver] Malformed ClearKey licenseKey:', licenseKey);
     return null;
   }
-  const kidHex = trimmed.slice(0, colonIdx);
-  const keyHex = trimmed.slice(colonIdx + 1);
-
-  // Basic sanity: both parts should look like hex strings
-  if (!/^[0-9a-fA-F]+$/.test(kidHex) || !/^[0-9a-fA-F]+$/.test(keyHex)) {
-    console.warn('[StreamResolver] ClearKey parts are not valid hex — ignoring DRM:', licenseKey);
-    return null;
-  }
-
-  try {
-return {
-  type: 'clearkey',
-  clearkeys: { [kidHex]: keyHex },   // ExoPlayer expects raw hex
-};
-  } catch (e) {
-    console.warn('[StreamResolver] ClearKey hex-to-base64url conversion failed:', e);
-    return null;
-  }
+  return {
+    type: 'clearkey',
+    licenseServer: `${clearKeyServerUrl()}?keys=${encodeURIComponent(pairs.join(','))}`,
+  };
 }
 
 // ─── URL helpers ──────────────────────────────────────────────────────────────
@@ -186,8 +183,11 @@ function isHlsMediaPlaylist(body: string): boolean {
   );
 }
 
-export function getStreamType(url: string): StreamType {
-  return detectStreamType(url) ?? 'm3u8';
+export function getStreamType(url: string): StreamType | undefined {
+  // Opaque live-TV endpoints commonly serve HLS despite having no extension.
+  // For ordinary unknown URLs, leave the type unset so native inference can
+  // handle progressive media instead of forcing an HLS manifest parser.
+  return detectStreamType(url) ?? (isOpaqueWrapper(url) ? 'm3u8' : undefined);
 }
 
 // ─── StreamResolver ───────────────────────────────────────────────────────────
@@ -224,7 +224,7 @@ export class StreamResolver {
 
     if (!url) {
       console.warn('[StreamResolver] Empty URL — returning empty stream');
-      return { url: '', type: 'm3u8', userAgent: VLC_USER_AGENT };
+      return { url: '', userAgent: VLC_USER_AGENT };
     }
 
     // ── Effective User-Agent ──────────────────────────────────────────────────
@@ -305,9 +305,22 @@ drm = { type: streamEntry.licenseType, licenseServer: lk };
       return { url, type: knownType, userAgent, httpHeaders, drm };
     }
 
-    // ── 3. PHP wrapper / opaque URL → pass directly to ExoPlayer ─────────────
+    // ── 3. PHP wrapper / opaque URL ──────────────────────────────────────────
     if (isOpaqueWrapper(url)) {
-      console.log('[StreamResolver] Opaque wrapper — passing directly to ExoPlayer:', url);
+      // Opaque paths often hide the actual format. A HEAD request can identify
+      // MP4/DASH/HLS responses without downloading a live playlist or segment.
+      // If the host rejects HEAD or omits Content-Type, retain the common IPTV
+      // HLS fallback used by these wrapper endpoints.
+      try {
+        const probed = await StreamResolver._head(url, userAgent, httpHeaders);
+        if (probed?.type) {
+          console.log(`[StreamResolver] Opaque URL detected as ${probed.type}:`, probed.url);
+          return { ...probed, userAgent, httpHeaders, drm };
+        }
+      } catch (e: any) {
+        console.log('[StreamResolver] Opaque URL HEAD probe unavailable:', e?.response?.status ?? e?.message);
+      }
+      console.log('[StreamResolver] Opaque URL — using HLS fallback:', url);
       return { url, type: 'm3u8', userAgent, httpHeaders, drm };
     }
 
@@ -346,7 +359,10 @@ drm = { type: streamEntry.licenseType, licenseServer: lk };
 
     // ── 6. Fallback ───────────────────────────────────────────────────────────
     console.warn('[StreamResolver] ⚠️ Falling back to original URL:', url);
-    return { url, type: 'm3u8', userAgent, httpHeaders, drm };
+    // Do not label an unrecognized endpoint as HLS. ExoPlayer can infer
+    // progressive media from the URL; forcing HLS here turns valid MP4/TS
+    // responses into misleading malformed-manifest errors.
+    return { url, type: detectStreamType(url) ?? undefined, userAgent, httpHeaders, drm };
   }
 
   // ─── HEAD (redirect detection only) ──────────────────────────────────────

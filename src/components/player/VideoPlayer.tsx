@@ -113,6 +113,7 @@ import {
   ClearKeyDRM,
   getStreamType,
   VLC_USER_AGENT,
+  parseClearKeyString,
 } from '../../services/stream/StreamResolver';
 import { StreamHealthService, HealthMap } from '../../services/stream/StreamHealthService';
 import { VideoErrorBoundary } from './VideoErrorBoundary';
@@ -122,9 +123,7 @@ import AdPrefetchService from '../../services/ads/AdPrefetchService';
 
 // ─── Timing constants ─────────────────────────────────────────────────────────
 
-const STALL_DEGRADE_MS     =  5_000;   // stage 1: cap to lowest quality
-const STALL_RESTART_MS     = 12_000;   // stage 2: re-request same source
-const STALL_TIMEOUT_MS     = 20_000;   // stage 3: give up, next source
+const STALL_TIMEOUT_MS     = 20_000;   // sustained stall → try the next source
 const STARTUP_TIMEOUT_MS   = 15_000;   // never reached first frame → next source
 const QUALITY_RECOVER_MS   = 90_000;   // lift the quality cap after this long
 const RETRY_DELAY_MS       =  2_000;
@@ -151,22 +150,22 @@ const SKIP_NOW_CODES = new Set([
   EXO_BAD_HTTP_STATUS,
   EXO_MANIFEST_MALFORMED,
   EXO_CONTAINER_UNSUPPORTED,
+  26001, 26002, 26003, 26004, 26006, 26007, 26008,
 ]);
-
 // ─── Buffer config (tuned for live TV) ───────────────────────────────────────
 
 const BUFFER_CONFIG = {
-  minBufferMs: 15000,
-  maxBufferMs: 50000,
+  minBufferMs: 30000,
+  maxBufferMs: 60000,
   bufferForPlaybackMs: 2500,
-  bufferForPlaybackAfterRebufferMs: 2500,
+  bufferForPlaybackAfterRebufferMs: 5000,
   backBufferDurationMs: 0,
-  cacheSizeMB: 0,
-  // Android only: play further behind the live edge and don't speed up to
-  // chase it. Gives the player more already-published segments to survive
-  // a missed playlist refresh. If this doesn't typecheck on your
-  // react-native-video version, delete the line; nothing depends on it.
-  live: { targetOffsetMs: 15000, minPlaybackSpeed: 1.0, maxPlaybackSpeed: 1.0 },
+  cacheSizeMB: 200,
+  live: {
+  minOffsetMs: 10000,
+  targetOffsetMs: 20000,
+  maxOffsetMs: 40000,
+},
 } as const;
 
 const ACCEPT_HEADER =
@@ -630,7 +629,14 @@ const VideoPlayerInner: React.FC<Props> = ({
       return Object.keys(out).length > 0 ? out : undefined;
     })();
 
-    return { url, type: getStreamType(url), userAgent, httpHeaders, drm: null };
+       const lt = entry?.licenseType;
+    const lk = entry?.licenseKey;
+    let drm: ResolvedStream['drm'] = null;
+    if (lt && lk) {
+      if (lt === 'clearkey') drm = parseClearKeyString(lk);
+      else if (lt === 'widevine' || lt === 'playready') drm = { type: lt, licenseServer: lk };
+    }
+    return { url, type: getStreamType(url), userAgent, httpHeaders, drm };
   }, []);
 
   // ── Hard restart — same source URL, new <Video> instance (content only) ──
@@ -974,36 +980,23 @@ const VideoPlayerInner: React.FC<Props> = ({
 
   // ── Stall watchdog (content only — IMA manages its own ad timeouts) ──────
 
-    // Escalates instead of waiting 20s for one big hammer:
-  //   5s  → drop to lowest quality (cheap, no reconnect)
-  //   12s → hard restart same source (fresh playlist / token)
-  //   20s → give up on this source, move to the next
+  // A sustained stall gets one recovery action: move to another source.
+  // Recreating the same player on a timer can replay the same short segment
+  // and create a visible restart loop on live streams.
   const startStallWatchdog = useCallback(() => {
     if (!hasLoadedOnce.current) return;
     if (stallTimersRef.current.length > 0) return; // already escalating
 
-    const at = (ms: number, fn: () => void) => {
-      stallTimersRef.current.push(setTimeout(() => {
-        if (cancelledRef.current || modeRef.current === 'ad') return;
-        fn();
-      }, ms));
-    };
-
-    at(STALL_DEGRADE_MS, () => degradeQuality('stalled'));
-
-    at(STALL_RESTART_MS, () => {
-      if (hardRestartCountRef.current < MAX_HARD_RESTARTS) hardRestartStream();
-    });
-
-    at(STALL_TIMEOUT_MS, () => {
+    stallTimersRef.current.push(setTimeout(() => {
+      if (cancelledRef.current || modeRef.current === 'ad') return;
       const stalledUrl = streamRef.current?.url ?? '';
       console.warn(`[VideoPlayer] ⚠️ Stall ${STALL_TIMEOUT_MS / 1_000}s — switching source`);
       if (stalledUrl) {
         StreamHealthService.report(channelRef.current.id, stalledUrl, 'stall', STALL_TIMEOUT_MS);
       }
       reconnectRef.current(false);
-    });
-  }, [degradeQuality, hardRestartStream]);
+    }, STALL_TIMEOUT_MS));
+  }, []);
   // ── Initial load / channel change ─────────────────────────────────────────
 
   useEffect(() => {
@@ -1085,7 +1078,6 @@ const VideoPlayerInner: React.FC<Props> = ({
     hasLoadedOnce.current = true;
 
     triedInCycleRef.current     = 0;
-    hardRestartCountRef.current = 0;
     setSpinner(HIDDEN);
 
     const url = streamRef.current?.url ?? '';
@@ -1269,7 +1261,7 @@ const VideoPlayerInner: React.FC<Props> = ({
     // top-level props are deprecated in react-native-video v6.
     const base = {
       uri: stream.url,
-      type: stream.type,
+      ...(stream.type ? { type: stream.type } : {}),
       headers: sourceHeaders,
       bufferConfig: BUFFER_CONFIG,
       minLoadRetryCount: 3,
@@ -1278,17 +1270,25 @@ const VideoPlayerInner: React.FC<Props> = ({
   }, [stream, sourceHeaders, adTagUrl]);
 
   const drmProp = useMemo<DRMProp>(() => {
-    if (!stream?.drm) return null;
-    try { return toDRMTypeProp(stream.drm); } catch (e) {
-      console.warn('[VideoPlayer] Failed to build DRM prop:', e);
-      return null;
-    }
-  }, [stream?.drm]);
+  if (!stream?.drm) return null;
+  if (stream.drm.type === 'clearkey' && stream.type !== 'mpd') {
+    console.warn('[VideoPlayer] ClearKey needs DASH — skipping DRM prop');
+    return null;
+  }
+  if (stream.drm.type === 'clearkey' && !stream.drm.licenseServer) {
+    console.warn('[VideoPlayer] ClearKey without licenseServer — unsupported');
+    return null;
+  }
+  try { return toDRMTypeProp(stream.drm); } catch (e) {
+    console.warn('[VideoPlayer] Failed to build DRM prop:', e);
+    return null;
+  }
+}, [stream?.drm, stream?.type]);
 
   useEffect(() => {
     if (!stream) return;
     console.log(
-      `[VideoPlayer] 📺 → mode=${mode} type=${stream.type} drm=${drmProp?.type ?? 'none'} url=${stream.url} ad=${adTagUrl ? 'yes' : 'no'}`,
+      `[VideoPlayer] 📺 → mode=${mode} type=${stream.type ?? 'native-auto'} drm=${drmProp?.type ?? 'none'} url=${stream.url} ad=${adTagUrl ? 'yes' : 'no'}`,
     );
     if (videoSource && 'ad' in (videoSource as any)) {
       console.log('[VideoPlayer] 🎬 <Video> source carries ad config:', JSON.stringify((videoSource as any).ad));
@@ -1357,8 +1357,7 @@ selectedTextTrack={TEXT_TRACK_DISABLED}
   onProgress={handleProgress}
   onEnd={handleEnd}
   focusable={false}
-  // SurfaceView uses fewer resources than TextureView for ordinary playback.
-  viewType={ViewType.SURFACE}
+  viewType={ViewType.TEXTURE}
   {...(drmProp ? { drm: drmProp } : {})}
   {...(Platform.isTV ? { isTVSelectable: false } : {})}
 />
