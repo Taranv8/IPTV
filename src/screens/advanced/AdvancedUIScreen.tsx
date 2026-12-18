@@ -71,7 +71,7 @@ import VideoPlayer, {
   nextAspectMode,
   PlaybackRequest,
 } from '../../components/player/VideoPlayer';
-import BufferBar from '../../components/player/BufferBar';
+import BufferBar, { seekController, useBehindLive } from '../../components/player/BufferBar';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useOrientation } from '../../hooks/useOrientation';
 import { Channel } from '../../types/channel';
@@ -1527,9 +1527,9 @@ function serversFor(channel: Channel | null | undefined): ServerOption[] {
   });
 }
 
-const PLAYBACK_AUDIO = ['English', 'Español', 'Français'];
-const PLAYBACK_SUBS = ['Off', 'English', 'Español'];
-const PLAYBACK_QUALITY = ['Auto (1080p)', '1080p', '720p', '480p'];
+type PlayerTrack = { index: number; title?: string; language?: string; height?: number; width?: number; bitrate?: number };
+const audioTrackLabel = (t: PlayerTrack) => t.language || t.title || `Audio ${t.index + 1}`;
+const qualityTrackLabel = (t: PlayerTrack) => `${t.height ? `${t.height}p` : t.width ? `${t.width}×${t.height ?? '?'}` : 'Video'}${t.bitrate ? ` · ${Math.round(t.bitrate / 1000)} kbps` : ''}`;
 const TV_IDLE_EVENTS = new Set(['focus', 'blur']);
 
 function Focusable({
@@ -1714,9 +1714,9 @@ const makeTvPlayer = (S: number) => {
 type TvPlayerM = ReturnType<typeof makeTvPlayer>;
 
 const TvPlayerChrome = React.memo(function TvPlayerChrome({
-  m, channel, paused, muted, settingsOpen, servers, serverIdx, audioLang, subsLang, qualityLabel,
+  m, channel, paused, muted, settingsOpen, servers, serverIdx, audioLang, audioTracks, audioTrackIdx, qualityTracks, qualityTrackIdx, qualityLabel,
   aspectMode,
-  onBack, onTogglePause, onMute, onOpenSettings, onCloseSettings, onServer, onAudio, onSubs, onQuality,
+  onBack, onTogglePause, onMute, onOpenSettings, onCloseSettings, onServer, onAudio, onQuality,
   onAspect, onCycleAspect,
 }: {
   m: TvPlayerM;
@@ -1726,8 +1726,11 @@ const TvPlayerChrome = React.memo(function TvPlayerChrome({
   settingsOpen: boolean;
   servers: ServerOption[];
   serverIdx: number;
+  audioTracks: PlayerTrack[];
+  audioTrackIdx: number | null;
+  qualityTracks: PlayerTrack[];
+  qualityTrackIdx: number | null;
   audioLang: string;
-  subsLang: string;
   qualityLabel: string;
   aspectMode: AspectMode;
   onBack: () => void;
@@ -1736,13 +1739,13 @@ const TvPlayerChrome = React.memo(function TvPlayerChrome({
   onOpenSettings: () => void;
   onCloseSettings: () => void;
   onServer: (i: number) => void;
-  onAudio: (v: string) => void;
-  onSubs: (v: string) => void;
-  onQuality: () => void;
+  onAudio: (v: number | null) => void;
+  onQuality: (index: number | null) => void;
   onAspect: (m: AspectMode) => void;
   onCycleAspect: () => void;
 }) {
   const { p, st } = m;
+  const behind = useBehindLive();
   const meta = `CHANNEL ${chNum(channel) || '—'} · ${(getGenre(channel) || 'LIVE').toUpperCase()}`;
   const activeServer = servers[serverIdx] ?? servers[0];
   return (
@@ -1854,7 +1857,7 @@ const TvPlayerChrome = React.memo(function TvPlayerChrome({
             <View>
               <Text style={st.nowName} numberOfLines={1}>{channel.name}</Text>
               <Text style={st.nowMeta} numberOfLines={1}>
-                {`${channel.isHD ? 'HD 1080p' : 'SD'}  ·  Audio: ${audioLang}  ·  Subtitles: ${subsLang}`}
+                {`${channel.isHD ? 'HD 1080p' : 'SD'}  ·  Audio: ${audioLang}`}
               </Text>
             </View>
 
@@ -1888,24 +1891,14 @@ const TvPlayerChrome = React.memo(function TvPlayerChrome({
             <View>
               <Text style={st.secTitle}>Audio language</Text>
               <View style={st.chipRow}>
-                {PLAYBACK_AUDIO.map(lang => {
-                  const on = lang === audioLang;
+                <Focusable style={audioTrackIdx == null ? st.chipOn : st.chipOff} onPress={() => onAudio(null)} label="System default audio">
+                  <Text style={audioTrackIdx == null ? st.chipTextOn : st.chipTextOff}>System</Text>
+                </Focusable>
+                {audioTracks.map(track => {
+                  const lang = audioTrackLabel(track);
+                  const on = track.index === audioTrackIdx;
                   return (
-                    <Focusable key={lang} style={on ? st.chipOn : st.chipOff} onPress={() => onAudio(lang)} label={lang}>
-                      <Text style={on ? st.chipTextOn : st.chipTextOff}>{lang}</Text>
-                    </Focusable>
-                  );
-                })}
-              </View>
-            </View>
-
-            <View>
-              <Text style={st.secTitle}>Subtitles</Text>
-              <View style={st.chipRow}>
-                {PLAYBACK_SUBS.map(lang => {
-                  const on = lang === subsLang;
-                  return (
-                    <Focusable key={lang} style={on ? st.chipOn : st.chipOff} onPress={() => onSubs(lang)} label={`Subtitles ${lang}`}>
+                    <Focusable key={track.index} style={on ? st.chipOn : st.chipOff} onPress={() => onAudio(track.index)} label={lang}>
                       <Text style={on ? st.chipTextOn : st.chipTextOff}>{lang}</Text>
                     </Focusable>
                   );
@@ -1932,10 +1925,21 @@ const TvPlayerChrome = React.memo(function TvPlayerChrome({
               </View>
             </View>
 
-            <Focusable style={st.qualityRow} onPress={onQuality} label="Video quality">
-              <Text style={st.qualityLabel}>Video quality</Text>
-              <Text style={st.qualityValue}>{`${qualityLabel}  ›`}</Text>
-            </Focusable>
+            <View>
+              <Text style={st.secTitle}>Video quality · {qualityLabel}</Text>
+              <View style={st.chipRow}>
+                <Focusable style={qualityTrackIdx == null ? st.chipOn : st.chipOff} onPress={() => onQuality(null)} label="Auto quality">
+                  <Text style={qualityTrackIdx == null ? st.chipTextOn : st.chipTextOff}>Auto</Text>
+                </Focusable>
+                {qualityTracks.map(track => {
+                  const on = track.index === qualityTrackIdx;
+                  const label = qualityTrackLabel(track);
+                  return <Focusable key={track.index} style={on ? st.chipOn : st.chipOff} onPress={() => onQuality(track.index)} label={label}>
+                    <Text style={on ? st.chipTextOn : st.chipTextOff}>{label}</Text>
+                  </Focusable>;
+                })}
+              </View>
+            </View>
 
             <Focusable style={st.doneBtn} onPress={onCloseSettings} label="Done">
               <Text style={st.doneText}>Done</Text>
@@ -1948,24 +1952,26 @@ const TvPlayerChrome = React.memo(function TvPlayerChrome({
   );
 });
 
-type SettingsPage = 'main' | 'server' | 'audio' | 'subs' | 'aspect';
+type SettingsPage = 'main' | 'server' | 'audio' | 'quality' | 'aspect';
 
 function PhoneInPlayerSettings({
- channel, servers, serverIdx, audioLang, subsLang, qualityLabel, aspectMode,
-  onClose, onServer, onAudio, onSubs, onQuality, onAspect, asModal,
+ channel, servers, serverIdx, audioLang, audioTracks, audioTrackIdx, qualityTracks, qualityTrackIdx, qualityLabel, aspectMode,
+  onClose, onServer, onAudio, onQuality, onAspect, asModal,
 }: {
   channel: Channel;
   servers: ServerOption[];
   serverIdx: number;
   audioLang: string;
-  subsLang: string;
+  audioTracks: PlayerTrack[];
+  audioTrackIdx: number | null;
+  qualityTracks: PlayerTrack[];
+  qualityTrackIdx: number | null;
   qualityLabel: string;
   aspectMode: AspectMode;
   onClose: () => void;
   onServer: (i: number) => void;
-  onAudio: (v: string) => void;
-  onSubs: (v: string) => void;
-  onQuality: () => void;
+  onAudio: (v: number | null) => void;
+  onQuality: (index: number | null) => void;
   onAspect: (m: AspectMode) => void;
    asModal?: boolean;
 }) {
@@ -1980,12 +1986,10 @@ function PhoneInPlayerSettings({
       value: activeServer?.name ?? '—', onPress: () => setPage('server') },
     { key: 'audio', icon: 'translate', label: 'Audio',
       value: audioLang, onPress: () => setPage('audio') },
-    { key: 'subs', icon: 'closed-caption-outline', label: 'Subtitles',
-      value: subsLang, onPress: () => setPage('subs') },
     { key: 'aspect', icon: 'aspect-ratio', label: 'Aspect ratio',
       value: aspectLabel(aspectMode), onPress: () => setPage('aspect') },
     { key: 'quality', icon: 'tune-variant', label: 'Quality',
-      value: qualityLabel, onPress: onQuality }, // cycles, same as before
+      value: qualityLabel, onPress: () => setPage('quality') },
   ];
 
   // Sub-page content
@@ -2001,14 +2005,16 @@ function PhoneInPlayerSettings({
     }));
   } else if (page === 'audio') {
     title = 'Audio';
-    options = PLAYBACK_AUDIO.map(l => ({
-      key: l, label: l, selected: l === audioLang, onPick: () => onAudio(l),
-    }));
-  } else if (page === 'subs') {
-    title = 'Subtitles';
-    options = PLAYBACK_SUBS.map(l => ({
-      key: l, label: l, selected: l === subsLang, onPick: () => onSubs(l),
-    }));
+    options = [
+      { key: 'system', label: 'System default', selected: audioTrackIdx == null, onPick: () => onAudio(null) },
+      ...audioTracks.map(t => ({ key: String(t.index), label: audioTrackLabel(t), selected: t.index === audioTrackIdx, onPick: () => onAudio(t.index) })),
+    ];
+  } else if (page === 'quality') {
+    title = 'Video quality';
+    options = [
+      { key: 'auto', label: 'Auto', selected: qualityTrackIdx == null, onPick: () => onQuality(null) },
+      ...qualityTracks.map(t => ({ key: String(t.index), label: qualityTrackLabel(t), selected: t.index === qualityTrackIdx, onPick: () => onQuality(t.index) })),
+    ];
   } else if (page === 'aspect') {
     title = 'Aspect ratio';
     options = ASPECT_MODES.map(a => ({
@@ -2118,37 +2124,46 @@ function PhoneInPlayerSettings({
 }
 
 const PhoneVideoChrome = React.memo(function PhoneVideoChrome({
-  channel, paused, muted, ccOn, settingsOpen, servers, serverIdx, audioLang, subsLang,
+  channel, paused, muted, settingsOpen, servers, serverIdx, audioLang, audioTracks, audioTrackIdx, qualityTracks, qualityTrackIdx,
   qualityLabel, aspectMode,
-  onTogglePause, onToggleMute, onToggleCc, onFullscreen, onOpenSettings, onCloseSettings,
-  onServer, onAudio, onSubs, onQuality, onAspect,
+  onTogglePause, onToggleMute, onFullscreen, onOpenSettings, onCloseSettings,
+  onServer, onAudio, onQuality, onAspect, visible, onInteract,
 }: {
   channel: Channel;
   paused: boolean;
   muted: boolean;
-  ccOn: boolean;
   settingsOpen: boolean;
   servers: ServerOption[];
   serverIdx: number;
   audioLang: string;
-  subsLang: string;
+  audioTracks: PlayerTrack[];
+  audioTrackIdx: number | null;
+  qualityTracks: PlayerTrack[];
+  visible: boolean;
+onInteract: () => void;
+  qualityTrackIdx: number | null;
   qualityLabel: string;
   aspectMode: AspectMode;
   onTogglePause: () => void;
   onToggleMute: () => void;
-  onToggleCc: () => void;
   onFullscreen: () => void;
   onOpenSettings: () => void;
   onCloseSettings: () => void;
   onServer: (i: number) => void;
-  onAudio: (v: string) => void;
-  onSubs: (v: string) => void;
-  onQuality: () => void;
+  onAudio: (v: number | null) => void;
+  onQuality: (index: number | null) => void;
   onAspect: (m: AspectMode) => void;
 }) {
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      {!settingsOpen && (
+    {!settingsOpen && (
+  <Pressable
+    style={StyleSheet.absoluteFill}
+    onPress={onInteract}
+    accessibilityLabel="Show controls"
+  />
+)}
+      {!settingsOpen && visible && (
         <>
           <View pointerEvents="none" style={pp.scrimTop} />
           <View pointerEvents="none" style={pp.scrimBottom} />
@@ -2176,11 +2191,8 @@ const PhoneVideoChrome = React.memo(function PhoneVideoChrome({
             <Pressable onPress={onToggleMute} hitSlop={8} accessibilityRole="button" accessibilityLabel={muted ? 'Unmute' : 'Mute'}>
               <Icon name={muted ? 'volume-off' : 'volume-high'} size={20} color="#F5F7FB" />
             </Pressable>
-            <BufferBar style={pp.bufferInline} />
+<BufferBar style={pp.bufferInline} interactive onInteract={onInteract} />
             <View style={pp.screenControls}>
-              <Pressable onPress={onToggleCc} hitSlop={8} accessibilityRole="button" accessibilityLabel="Subtitles">
-                <Text style={[pp.cc, ccOn && { color: C.lime }]}>CC</Text>
-              </Pressable>
               <Pressable onPress={onOpenSettings} hitSlop={8} accessibilityRole="button" accessibilityLabel="Playback settings">
                 <Icon name="cog-outline" size={20} color="#F5F7FB" />
               </Pressable>
@@ -2199,13 +2211,15 @@ const PhoneVideoChrome = React.memo(function PhoneVideoChrome({
           servers={servers}
           serverIdx={serverIdx}
           audioLang={audioLang}
-          subsLang={subsLang}
+          audioTracks={audioTracks}
+          audioTrackIdx={audioTrackIdx}
+          qualityTracks={qualityTracks}
+          qualityTrackIdx={qualityTrackIdx}
           qualityLabel={qualityLabel}
           aspectMode={aspectMode}
           onClose={onCloseSettings}
           onServer={onServer}
           onAudio={onAudio}
-          onSubs={onSubs}
           onQuality={onQuality}
           onAspect={onAspect}
         />
@@ -2299,7 +2313,6 @@ const pp = StyleSheet.create({
     marginHorizontal: 12,
   },
   screenControls: { flexDirection: 'row', alignItems: 'center', gap: 18 },
-  cc: { color: '#F5F7FB', fontSize: 12, lineHeight: 15, fontWeight: '700' },
   below: { flex: 1, backgroundColor: '#090E15' },
   belowContent: { paddingBottom: 28 },
   moreHead: {
@@ -2475,13 +2488,16 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [serverIdx, setServerIdx] = useState(0);
-  const [audioLang, setAudioLang] = useState('English');
-  const [subsLang, setSubsLang] = useState('Off');
-  const [qualityIdx, setQualityIdx] = useState(0);
-  const [ccOn, setCcOn] = useState(false);
+  const [audioTracks, setAudioTracks] = useState<PlayerTrack[]>([]);
+  const [videoTracks, setVideoTracks] = useState<PlayerTrack[]>([]);
+  const [audioTrackIdx, setAudioTrackIdx] = useState<number | null>(null);
+  const [qualityTrackIdx, setQualityTrackIdx] = useState<number | null>(null);
+  const audioLang = audioTrackIdx == null ? 'System default'
+    : audioTrackLabel(audioTracks.find(t => t.index === audioTrackIdx) ?? { index: audioTrackIdx });
   const [mutedUi, setMutedUi] = useState(false);
   const settingsOpenRef = useRef(false);
-  const qualityLabel = PLAYBACK_QUALITY[qualityIdx] ?? PLAYBACK_QUALITY[0];
+  const qualityLabel = videoTracks.find(t => t.index === qualityTrackIdx)
+    ? qualityTrackLabel(videoTracks.find(t => t.index === qualityTrackIdx)!) : 'Auto';
 
   // Aspect ratio — kept across channel changes, like a TV picture setting.
   // Passed to <VideoPlayer>; changing it never reconnects the stream.
@@ -2519,21 +2535,40 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     setIsPaused(false);
     setSettingsOpen(false);
     setServerIdx(0);
+    setAudioTrackIdx(null);
+    setQualityTrackIdx(null);
+    setAudioTracks([]);
+    setVideoTracks([]);
   }, [playingChannel?.id]);
 
   const selectServer = useCallback((index: number) => {
     const max = Math.max(0, playbackServers.length - 1);
     setServerIdx(Math.max(0, Math.min(index, max)));
+    setQualityTrackIdx(null);   // new server = new track list
+    setAudioTrackIdx(null);
   }, [playbackServers.length]);
+
+  // If a failover/reconnect delivers a track list without the picked index, go back to Auto/System.
+  useEffect(() => {
+    if (videoTracks.length && qualityTrackIdx != null &&
+        !videoTracks.some(t => t.index === qualityTrackIdx)) {
+      setQualityTrackIdx(null);
+    }
+  }, [videoTracks, qualityTrackIdx]);
+
+  useEffect(() => {
+    if (audioTracks.length && audioTrackIdx != null &&
+        !audioTracks.some(t => t.index === audioTrackIdx)) {
+      setAudioTrackIdx(null);
+    }
+  }, [audioTracks, audioTrackIdx]);
 
   const playbackReq = useMemo<PlaybackRequest>(() => ({
     serverIndex: serverIdx,
     muted: mutedUi,
-    audio: { type: 'language', value: audioLang },
-    subtitle: subsLang === 'Off'
-      ? { type: 'disabled' }
-      : { type: 'language', value: subsLang },
-  }), [serverIdx, mutedUi, audioLang, subsLang]);
+    audioTrackIndex: audioTrackIdx,
+    qualityTrackIndex: qualityTrackIdx,
+  }), [serverIdx, mutedUi, audioTrackIdx, qualityTrackIdx]);
 
   useEffect(() => {
     if (fullscreenActive) {
@@ -2623,14 +2658,14 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
     resetControlsHideTimer();
   }, [resetControlsHideTimer]);
 
-  const cycleQuality = useCallback(() => {
-    setQualityIdx(i => (i + 1) % PLAYBACK_QUALITY.length);
-  }, []);
+  const selectQuality = useCallback((index: number | null) => setQualityTrackIdx(index), []);
 
-  useEffect(() => {
-    if ((fullscreenActive || isTV) && playingChannel) resetControlsHideTimer();
-    return () => { if (hideTimer.current) clearTimeout(hideTimer.current); };
-  }, [fullscreenActive, isTV, playingChannel, resetControlsHideTimer]);
+  const portraitPlayer = !isTV && !isLandscape && isNowPlayingPage && !!playingChannel;
+
+useEffect(() => {
+  if ((fullscreenActive || isTV || portraitPlayer) && playingChannel) resetControlsHideTimer();
+  return () => { if (hideTimer.current) clearTimeout(hideTimer.current); };
+}, [fullscreenActive, isTV, portraitPlayer, playingChannel, resetControlsHideTimer]);
 
   useSafeTVEvents(handleTVEvent);
 
@@ -2698,6 +2733,8 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             onFullscreenDismiss={exitFullscreen}
             aspectMode={aspectMode}
             playback={playbackReq}
+            onAudioTracksChange={setAudioTracks}
+            onVideoTracksChange={setVideoTracks}
             showBufferBar={false}
           />
 
@@ -2730,28 +2767,27 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
               channel={playingChannel}
               paused={isPaused}
               muted={mutedUi}
-              ccOn={ccOn || subsLang !== 'Off'}
               settingsOpen={settingsOpen}
               servers={playbackServers}
               serverIdx={serverIdx}
               audioLang={audioLang}
-              subsLang={subsLang}
+              audioTracks={audioTracks}
+              audioTrackIdx={audioTrackIdx}
+              qualityTracks={videoTracks}
+              qualityTrackIdx={qualityTrackIdx}
               qualityLabel={qualityLabel}
               aspectMode={aspectMode}
               onTogglePause={togglePause}
               onToggleMute={() => setMutedUi(v => !v)}
-              onToggleCc={() => {
-                setCcOn(v => !v);
-                setSubsLang(s => (s === 'Off' ? 'English' : 'Off'));
-              }}
               onFullscreen={enterFullscreen}
               onOpenSettings={openSettings}
               onCloseSettings={closeSettings}
               onServer={selectServer}
-              onAudio={setAudioLang}
-              onSubs={(v) => { setSubsLang(v); setCcOn(v !== 'Off'); }}
-              onQuality={cycleQuality}
+              onAudio={setAudioTrackIdx}
+              onQuality={selectQuality}
               onAspect={setAspectMode}
+              visible={showControls}
+onInteract={resetControlsHideTimer}
             />
           )}
 
@@ -2800,14 +2836,16 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
               servers={playbackServers}
               serverIdx={serverIdx}
               audioLang={audioLang}
-              subsLang={subsLang}
+              audioTracks={audioTracks}
+              audioTrackIdx={audioTrackIdx}
+              qualityTracks={videoTracks}
+              qualityTrackIdx={qualityTrackIdx}
               qualityLabel={qualityLabel}
               aspectMode={aspectMode}
               onClose={closeSettings}
               onServer={selectServer}
-              onAudio={setAudioLang}
-              onSubs={(v) => { setSubsLang(v); setCcOn(v !== 'Off'); }}
-              onQuality={cycleQuality}
+              onAudio={setAudioTrackIdx}
+              onQuality={selectQuality}
               onAspect={setAspectMode}
             />
           )}
@@ -2825,13 +2863,16 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
             </View>
           )}
 
-          {fullscreenActive && chromeSettled && !settingsOpen && (
-            <BufferBar style={fsStyles.bufferBar} />
-          )}
+{fullscreenActive && chromeSettled && showControls && !settingsOpen && (
+  <BufferBar
+    style={fsStyles.bufferBar}
+    interactive
+    showLabels
+    onInteract={resetControlsHideTimer}
+  />
+)}
 
-          {isTV && playingChannel && !(showControls || settingsOpen) && (
-            <BufferBar style={styles.bufferIdleTv} />
-          )}
+
 
           {isTV && tvPlayer && playingChannel && (showControls || settingsOpen) && (
             <TvPlayerChrome
@@ -2843,7 +2884,10 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
               servers={playbackServers}
               serverIdx={serverIdx}
               audioLang={audioLang}
-              subsLang={subsLang}
+              audioTracks={audioTracks}
+              audioTrackIdx={audioTrackIdx}
+              qualityTracks={videoTracks}
+              qualityTrackIdx={qualityTrackIdx}
               qualityLabel={qualityLabel}
               aspectMode={aspectMode}
               onBack={() => setPlayingChannel(null)}
@@ -2852,9 +2896,8 @@ const AdvancedUIScreen: React.FC<Props> = ({ navigation }) => {
               onOpenSettings={openSettings}
               onCloseSettings={closeSettings}
               onServer={selectServer}
-              onAudio={setAudioLang}
-              onSubs={setSubsLang}
-              onQuality={cycleQuality}
+              onAudio={setAudioTrackIdx}
+              onQuality={selectQuality}
               onAspect={setAspectMode}
               onCycleAspect={cycleAspect}
             />
@@ -3017,13 +3060,7 @@ const styles = StyleSheet.create({
   emptySubtitle: { fontSize: 12, color: '#475569', textAlign: 'center', paddingHorizontal: 20 },
 
   // Slim downloaded-buffer line shown on TV while the chrome is auto-hidden.
-  bufferIdleTv: {
-    position: 'absolute',
-    left: '20%',
-    right: '20%',
-    bottom: 14,
-    height: 4,
-  },
+ 
 });
 
 // ─── Fullscreen chrome styles (UNCHANGED) ─────────────────────────────────────
@@ -3104,13 +3141,15 @@ const fsStyles = StyleSheet.create({
   hdText: { color: '#93c5fd', fontSize: 7, fontWeight: '900', letterSpacing: 0.5 },
 
   // Downloaded-buffer bar — pinned to the bottom edge of fullscreen video.
-  bufferBar: {
-    position: 'absolute',
-    left: 36,
-    right: 36,
-    bottom: 16,
-    height: 5,
-  },
+bufferBar: {
+  position: 'absolute',
+  left: 36,
+  right: 36,
+  bottom: 14,
+  height: 6,          // track thickness
+  zIndex: 30,
+  elevation: 30,
+},
 
   settleCover: {
     ...StyleSheet.absoluteFillObject,

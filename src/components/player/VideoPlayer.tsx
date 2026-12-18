@@ -104,7 +104,13 @@ import {
   AppState,
   AppStateStatus,
 } from 'react-native';
-import Video, { OnLoadData, DRMType, ViewType, SelectedTrackType } from 'react-native-video';
+import Video, {
+  OnLoadData,
+  DRMType,
+  ViewType,
+  SelectedTrackType,
+  SelectedVideoTrackType,
+} from 'react-native-video';
 import { Channel } from '../../types/channel';
 import {
   StreamResolver,
@@ -117,7 +123,12 @@ import {
 } from '../../services/stream/StreamResolver';
 import { StreamHealthService, HealthMap } from '../../services/stream/StreamHealthService';
 import { VideoErrorBoundary } from './VideoErrorBoundary';
-import BufferBar, { bufferProgress, EMPTY_BUFFER_STATS } from './BufferBar';
+import BufferBar, {
+  bufferProgress,
+  EMPTY_BUFFER_STATS,
+  seekController,
+  LIVE_SNAP,
+} from './BufferBar';
 import AdService from '../../services/ads/AdService';
 import AdPrefetchService from '../../services/ads/AdPrefetchService';
 
@@ -282,45 +293,20 @@ function formatCountdown(totalSeconds: number): string {
 // applies what it can without touching failover, stall recovery, or ads.
 //
 // • serverIndex  — switches to channel.streamUrls[index] (a real source change).
-// • quality      — accepted and ignored. Renditions are not in the backend yet.
-// • audio        — applied only when the manifest actually exposes a matching
-//                  track. A language the stream does not have does not replace
-//                  the current audio.
-// • subtitle     — Off disables text tracks. Any other choice is forwarded to
-//                  the player (missing tracks simply show nothing).
+// • qualityTrackIndex — explicit rendition selected from ExoPlayer's manifest
+//                       track list. Undefined preserves adaptive selection.
+// • audioTrackIndex   — explicit audio track selected from ExoPlayer's track list.
 // • muted        — silences the stream.
-
-export type PlaybackTrackRequest =
-  | { type: 'system' }
-  | { type: 'disabled' }
-  | { type: 'language'; value: string }
-  | { type: 'title'; value: string }
-  | { type: 'index'; value: number };
 
 export interface PlaybackRequest {
   serverIndex?: number;
-  /** Reserved until the backend sends per-stream renditions. */
-  quality?: string | null;
-  audio?: PlaybackTrackRequest | null;
-  subtitle?: PlaybackTrackRequest | null;
+  /** Explicit track selections. Undefined keeps ExoPlayer's current auto/system behavior. */
+  qualityTrackIndex?: number | null;
+  audioTrackIndex?: number | null;
   muted?: boolean;
 }
 
 type ManifestTrack = { index: number; title?: string; language?: string };
-
-function trackKey(tracks: ManifestTrack[]): string {
-  return tracks.map(t => `${t.index}:${t.language ?? ''}:${t.title ?? ''}`).join('|');
-}
-
-function trackMatches(track: ManifestTrack, req: PlaybackTrackRequest): boolean {
-  if (req.type === 'system' || req.type === 'disabled') return false;
-  if (req.type === 'index') return track.index === req.value;
-  const want = String(req.value).trim().toLowerCase();
-  if (!want) return false;
-  const title = (track.title ?? '').trim().toLowerCase();
-  const language = (track.language ?? '').trim().toLowerCase();
-  return title === want || language === want;
-}
 
 // ─── Aspect ratio ─────────────────────────────────────────────────────────────
 //
@@ -377,6 +363,8 @@ interface Props {
   onFullscreenDismiss?: () => void;
   /** Settings sent from the screen that owns the player chrome. */
   playback?: PlaybackRequest;
+  onAudioTracksChange?: (tracks: ManifestTrack[]) => void;
+  onVideoTracksChange?: (tracks: { index: number; bitrate?: number; height?: number; width?: number }[]) => void;
   /** Picture shape. Changing it does not reconnect the stream. */
   aspectMode?: AspectMode;
   /**
@@ -395,6 +383,8 @@ const VideoPlayerInner: React.FC<Props> = ({
   paused = false,
   onFullscreenDismiss,
   playback,
+  onAudioTracksChange,
+  onVideoTracksChange,
   aspectMode = 'fit',
   showBufferBar = true,
 }) => {
@@ -434,12 +424,7 @@ const VideoPlayerInner: React.FC<Props> = ({
   // decides an ad should play. Cleared once IMA signals the ad break ended.
   const [adTagUrl, setAdTagUrl] = useState<string | undefined>(undefined);
 
-  // Manifest tracks. Empty until the stream reports them — the backend does
-  // not send audio languages or renditions, so the UI must not invent them.
-  const [audioTracks, setAudioTracks] = useState<ManifestTrack[]>([]);
-  const [textTracks, setTextTracks] = useState<ManifestTrack[]>([]);
-  const audioKeyRef = useRef('');
-  const textKeyRef = useRef('');
+  // Manifest tracks are reported to the screen that owns the playback controls.
 
   const videoRef      = useRef<any>(null);
   const cancelledRef  = useRef(false);
@@ -481,7 +466,11 @@ const VideoPlayerInner: React.FC<Props> = ({
   // Largest "buffered ahead" seen since the channel loaded — fallback scale
   // for live streams whose seekable window duration ExoPlayer doesn't report.
   const maxAheadRef     = useRef(0);
-
+// Last onProgress values — the seek bridge needs them to turn a tapped
+// fraction into seconds.
+const lastProgressRef = useRef({ currentTime: 0, playableDuration: 0, seekableDuration: 0 });
+// True after the viewer rewinds from live (drives the "GO LIVE" chip).
+const behindLiveRef   = useRef(false);
   // Server index the UI has asked for, and the index this player has already
   // applied. Channel load always starts at source 0; a later request switches
   // source without going through the error/failover path.
@@ -544,6 +533,7 @@ const VideoPlayerInner: React.FC<Props> = ({
 
   const seekToLiveEdge = useCallback(() => {
     if (!videoRef.current || cancelledRef.current) return;
+    behindLiveRef.current = false;            // ← NEW
     console.log('[VideoPlayer] 🔁 Seeking to live edge');
     try {
       videoRef.current.seek(Number.MAX_SAFE_INTEGER);
@@ -556,14 +546,39 @@ const VideoPlayerInner: React.FC<Props> = ({
   // for when it's too slow to react: pin to the lowest variant, then let it
   // try higher again after QUALITY_RECOVER_MS. No remount, no reconnect.
 
-  const handleVideoTracks = useCallback((e: any) => {
-    const tracks = (e?.videoTracks ?? []) as { index: number; bitrate?: number; height?: number }[];
-    videoTracksRef.current = tracks;
+   const handleVideoTracks = useCallback((e: any) => {
+    const tracks = (e?.videoTracks ?? []) as { index: number; bitrate?: number; height?: number; width?: number }[];
+    videoTracksRef.current = tracks; // raw list — used by degradeQuality, unchanged
+
+    // UI list: real video renditions only, no duplicates, best quality first
+    const seen = new Set<string>();
+    const uiTracks = tracks
+      .filter(t => (t.height ?? 0) > 0 || (t.width ?? 0) > 0)
+      .filter(t => {
+        const k = `${t.width}x${t.height}@${t.bitrate}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      })
+      .sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || (b.bitrate ?? 0) - (a.bitrate ?? 0));
+    onVideoTracksChange?.(uiTracks);
     console.log(
       `[VideoPlayer] 🎞️ ${tracks.length} video track(s): ` +
       tracks.map(t => `${t.height ?? '?'}p@${Math.round((t.bitrate ?? 0) / 1000)}k`).join(', '),
     );
-  }, []);
+  }, [onVideoTracksChange]);
+
+  const handleAudioTracks = useCallback((e: any) => {
+    const raw = (e?.audioTracks ?? []) as ManifestTrack[];
+    const seen = new Set<string>();
+    const tracks = raw.filter(t => {
+      const k = (t.language || t.title) ? `${t.language ?? ''}|${t.title ?? ''}` : `idx-${t.index}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    onAudioTracksChange?.(tracks);
+  }, [onAudioTracksChange]);
 
   const degradeQuality = useCallback((why: string) => {
     const tracks = videoTracksRef.current.filter(t => (t.bitrate ?? 0) > 0);
@@ -1023,10 +1038,6 @@ const VideoPlayerInner: React.FC<Props> = ({
     if (recoverTimerRef.current) { clearTimeout(recoverTimerRef.current); recoverTimerRef.current = null; }
 
     appliedServerRef.current = 0;
-    audioKeyRef.current = '';
-    textKeyRef.current = '';
-    setAudioTracks([]);
-    setTextTracks([]);
 
     loadChannelRef.current();
 
@@ -1130,6 +1141,7 @@ const VideoPlayerInner: React.FC<Props> = ({
     if (cancelledRef.current || modeRef.current === 'ad') return;
 
     const { currentTime, playableDuration, seekableDuration } = e;
+    lastProgressRef.current = { currentTime, playableDuration, seekableDuration };
     const aheadSec = Math.max(0, playableDuration - currentTime);
 
     let played = 0;
@@ -1149,8 +1161,51 @@ const VideoPlayerInner: React.FC<Props> = ({
       buffered = 1;
     }
 
-    bufferProgress.set({ played, buffered, aheadSec, visible: true });
+  bufferProgress.set({
+  played,
+  buffered,
+  aheadSec,
+  visible: true,
+  windowSec:
+    Number.isFinite(seekableDuration) && seekableDuration > 0 ? seekableDuration : undefined,
+  behindLive: behindLiveRef.current,
+});
   }, []);
+  // ── Seek bridge: BufferBar (tap/drag) and TV remote buttons call into this ──
+useEffect(() => {
+  const seekToSeconds = (target: number) => {
+    const v = videoRef.current;
+    if (!v || cancelledRef.current || modeRef.current === 'ad') return;
+    if (target < lastProgressRef.current.currentTime - 3) behindLiveRef.current = true;
+    try { v.seek(Math.max(0, target)); }
+    catch (e) { console.warn('[VideoPlayer] seek failed', e); }
+  };
+
+  return seekController.register({
+    seekToFraction: (f) => {
+      if (modeRef.current === 'ad') return;
+      const frac = Math.min(1, Math.max(0, f));
+      if (frac >= LIVE_SNAP) { seekToLiveEdge(); return; }
+
+      const { playableDuration, seekableDuration } = lastProgressRef.current;
+      const windowed = Number.isFinite(seekableDuration) && seekableDuration > 0;
+      const target = windowed
+        ? Math.min(frac * seekableDuration, seekableDuration - 2)
+        // No window reported: the bar is "distance from live", same maths as handleProgress.
+        : playableDuration - (1 - frac) * maxAheadRef.current;
+      seekToSeconds(target);
+    },
+    seekBy: (delta) => {
+      const { currentTime, seekableDuration } = lastProgressRef.current;
+      const max = Number.isFinite(seekableDuration) && seekableDuration > 0
+        ? seekableDuration - 2
+        : Infinity;
+      seekToSeconds(Math.min(max, Math.max(0, currentTime + delta)));
+    },
+    goLive: () => seekToLiveEdge(),
+  });
+}, [seekToLiveEdge]);
+useEffect(() => { behindLiveRef.current = false; }, [stream?.url, streamRestartKey]);
 
   // Live channels don't have a natural end. If this fires while playing
   // content it likely means the underlying stream terminated — let the
@@ -1314,7 +1369,15 @@ const VideoPlayerInner: React.FC<Props> = ({
     if (h > box.h) { h = box.h; w = box.h * ratio; }
     return { width: Math.round(w), height: Math.round(h) };
   }, [effectiveAspect, box.w, box.h]);
-
+  
+   const selectedVideoTrackProp = useMemo(() => {
+    const i = playback?.qualityTrackIndex;
+    if (i == null) return undefined; // Auto = same as before
+    const t = videoTracksRef.current.find(x => x.index === i);
+    return t?.height
+      ? { type: SelectedVideoTrackType.RESOLUTION, value: t.height }
+      : { type: SelectedVideoTrackType.INDEX, value: i };
+  }, [playback?.qualityTrackIndex]);
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
@@ -1339,9 +1402,13 @@ const VideoPlayerInner: React.FC<Props> = ({
   resizeMode={resizeModeFor(effectiveAspect)}
     maxBitRate={maxBitRate}
   onVideoTracks={handleVideoTracks}
+  onAudioTracks={handleAudioTracks}
   paused={!appActive || paused}
   muted={!!playback?.muted}
- selectedAudioTrack={AUDIO_TRACK_SYSTEM}
+ selectedAudioTrack={playback?.audioTrackIndex == null
+   ? AUDIO_TRACK_SYSTEM
+   : { type: SelectedTrackType.INDEX, value: playback.audioTrackIndex }}
+  selectedVideoTrack={selectedVideoTrackProp}
 selectedTextTrack={TEXT_TRACK_DISABLED}
   repeat={false}
   playInBackground={false}
@@ -1422,6 +1489,8 @@ const VideoPlayer: React.FC<Props> = ({
   paused,
   onFullscreenDismiss,
   playback,
+  onAudioTracksChange,
+  onVideoTracksChange,
   aspectMode,
   showBufferBar,
 }) => {
@@ -1437,7 +1506,9 @@ const VideoPlayer: React.FC<Props> = ({
         fullscreen={fullscreen}
         paused={paused}
         onFullscreenDismiss={onFullscreenDismiss}
-        playback={playback}
+               playback={playback}
+        onAudioTracksChange={onAudioTracksChange}
+        onVideoTracksChange={onVideoTracksChange}
         aspectMode={aspectMode}
         showBufferBar={showBufferBar}
       />
