@@ -23,8 +23,8 @@ interface ChannelContextType {
 
 const ChannelContext = createContext<ChannelContextType | undefined>(undefined);
 
-export const ChannelProvider = ({ children }: { children: ReactNode }) => {
-  const { channels, isLoading, error, syncProgress, refetch } = useChannels();
+export const ChannelProvider = ({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) => {
+  const { channels, isLoading, error, syncProgress, refetch } = useChannels(enabled);
   const [currentChannel, setCurrentChannel] = useState<Channel | null>(null);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [filter, setFilter] = useState<ChannelFilter>({

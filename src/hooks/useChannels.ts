@@ -15,7 +15,7 @@ export interface SyncProgress {
   total: number;
 }
 
-export const useChannels = () => {
+export const useChannels = (enabled: boolean = true) => {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [isLoading, setIsLoading] = useState(APP_CONFIG.ENABLE_CACHE ? false : true);
   const [error, setError] = useState<string | null>(null);
@@ -128,9 +128,10 @@ export const useChannels = () => {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     fetchChannels();
     return () => { abortRef.current?.abort(); };
-  }, [fetchChannels]);
+  }, [enabled, fetchChannels]);
 
   return {
     channels,

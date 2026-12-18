@@ -16,7 +16,7 @@ import SettingsScreen from '../screens/settings/SettingsScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-export const RootNavigator = () => {
+export const RootNavigator = ({ startupReady = true }: { startupReady?: boolean }) => {
   const navigationRef = useNavigationContainerRef();
 
   useEffect(() => {
@@ -47,7 +47,9 @@ export const RootNavigator = () => {
           animation: 'none',
         }}
       >
-        <Stack.Screen name="Splash" component={SplashScreen} />
+        <Stack.Screen name="Splash">
+          {props => <SplashScreen {...props} startupReady={startupReady} />}
+        </Stack.Screen>
         <Stack.Screen name="OTAUpdate" component={OTAUpdateScreen} />
         <Stack.Screen name="Selection" component={SelectionScreen} />
         <Stack.Screen name="SimpleUI" component={SimpleUIScreen} />

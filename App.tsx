@@ -17,7 +17,6 @@ import {
   Text,
   TouchableOpacity,
   View,
-  ActivityIndicator,
   AppState as RNAppState,
 } from 'react-native';
 import { RootNavigator } from './src/navigation/RootNavigator';
@@ -264,19 +263,6 @@ export default function App() {
     return () => { pollActive = false; };
   }, [appStatus]);
 
-  // ── Render: loading ───────────────────────────────────────────────────────
-  if (appStatus === 'checking' || appStatus === 'loading') {
-    return (
-      <View style={styles.loader}>
-        <StatusBar barStyle="light-content" backgroundColor="#000" />
-        <ActivityIndicator size="large" color="#ffffff" />
-        <Text style={styles.loaderText}>
-          {appStatus === 'checking' ? 'Checking device security…' : 'Loading…'}
-        </Text>
-      </View>
-    );
-  }
-
   // ── Render: blocked (root / fatal error) ──────────────────────────────────
   if (appStatus === 'blocked' && blockedInfo) {
     return (
@@ -319,13 +305,14 @@ export default function App() {
     );
   }
 
-  // ── Render: ready ─────────────────────────────────────────────────────────
+  // The navigator (and its branded SplashScreen) remains visible during
+  // bootstrap. Channel fetching starts only after security setup succeeds.
   return (
     <ErrorBoundary>
       <SettingsProvider>
-        <ChannelProvider>
-          <StatusBar barStyle="light-content" />
-          <RootNavigator />
+        <ChannelProvider enabled={appStatus === 'ready'}>
+          <StatusBar barStyle="light-content" backgroundColor="#000" />
+          <RootNavigator startupReady={appStatus === 'ready'} />
         </ChannelProvider>
       </SettingsProvider>
     </ErrorBoundary>
@@ -335,17 +322,6 @@ export default function App() {
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
-  loader: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#000000',
-    gap: 16,
-  },
-  loaderText: {
-    color: '#888',
-    fontSize: 13,
-  },
   blocked: {
     flex: 1,
     justifyContent: 'center',

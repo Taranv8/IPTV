@@ -7,7 +7,11 @@ import { checkForOTAUpdate } from '../../services/OTAUpdateService';
 import { useChannelContext } from '../../context/ChannelContext';
 
 type SplashScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Splash'>;
-interface Props { navigation: SplashScreenNavigationProp; }
+interface Props {
+  navigation: SplashScreenNavigationProp;
+  /** Hold the splash in place until the app security bootstrap has completed. */
+  startupReady?: boolean;
+}
 
 // ─── Copy (as in Figma) ──────────────────────────────────────────────────────
 const TITLE   = 'IPTV';
@@ -27,7 +31,7 @@ const IMG = {
   progress: require('../../assets/splash/progress.png'),
 };
 
-const SplashScreen: React.FC<Props> = ({ navigation }) => {
+const SplashScreen: React.FC<Props> = ({ navigation, startupReady = true }) => {
   const { width, height } = useWindowDimensions();
   const { isLoading: channelsLoading } = useChannelContext();
 
@@ -89,6 +93,8 @@ const SplashScreen: React.FC<Props> = ({ navigation }) => {
   }, [navigation]);
 
   useEffect(() => {
+    if (!startupReady) return;
+
     let cancelled = false;
     const minTimer = setTimeout(() => setMinElapsed(true), MIN_SPLASH_MS);
     const maxTimer = setTimeout(() => {
@@ -106,11 +112,11 @@ const SplashScreen: React.FC<Props> = ({ navigation }) => {
       clearTimeout(minTimer);
       clearTimeout(maxTimer);
     };
-  }, [goNext]);
+  }, [goNext, startupReady]);
 
   useEffect(() => {
-    if (minElapsed && otaChecked && !channelsLoading) goNext();
-  }, [minElapsed, otaChecked, channelsLoading, goNext]);
+    if (startupReady && minElapsed && otaChecked && !channelsLoading) goNext();
+  }, [startupReady, minElapsed, otaChecked, channelsLoading, goNext]);
 
   // ─── Render ────────────────────────────────────────────────────────────────
   const travel = slide.interpolate({ inputRange: [0, 1], outputRange: [0, s(96 - 44)] });
